@@ -81,7 +81,7 @@ ordering contract above is unchanged.
 Preset delta qualification uses `abs(delta)` for puts and calls and accepts the
 inclusive interval `[max(0, target_delta - delta_tolerance),
 min(1, target_delta + delta_tolerance)]`. Candidates outside it receive the
-`outside_delta_band` blocker. The active immutable presets are v9; the delta
+`outside_delta_band` blocker. The active immutable presets are v10; the delta
 band and per-underlying exposure-cap changes were versioned rather than silently
 changing v5/v6 behavior.
 
@@ -231,7 +231,7 @@ previous 45-day cap silently truncated.
 ## Exit playbook (open positions)
 
 `core/exit_playbook.py::evaluate_exit` assigns each open short option one
-deterministic verdict — HOLD, TAKE_PROFIT, ROTATE, ROLL, or CLOSE — with ranked
+deterministic verdict — HOLD, TAKE_PROFIT, ROLL, or CLOSE — with ranked
 reasons. First matching rule wins:
 
 1. CLOSE — earnings land before expiry while ITM or within 5% OTM.
@@ -248,22 +248,18 @@ reasons. First matching rule wins:
 4b. CLOSE — loss stop: captured ≤ −100% of the entry credit, i.e. the mark
    reached 2× the credit taken in. Fires *before* the roll window so a losing
    position cannot be quietly rolled instead of closed.
-4c. ROTATE — a fresh eligible same-underlying/same-side contract's net return/day
-   is at least 2× the held contract's mark-based return/day, after pricing the
-   close at ask, the new sale at bid, and subtracting known close/open fees.
-   Unknown fees never count as zero: the comparison is reported unavailable and
-   ROTATE is not emitted. The current app has no prospective fee schedule, so
-   this verdict remains unavailable until both per-contract fees are explicitly
-   supplied.
 5. ROLL — DTE entered the roll window (default ≤ 21) while safely OTM, and only
    when a fresh eligible same-side target exists. The target contract is named;
    without one, ROLL is suppressed and the position remains HOLD.
 6. HOLD — otherwise; proximity/decay notes ride along.
 
-Verdicts are computed in `score_existing_position`, serialized on the wheel
-decision, exposed via `/api/portfolio/roll-pressure`, and rendered on the
-position monitor with reasons as tooltips. ROLL/ROTATE targets are also visible
-beside the verdict and included in the manual copy ticket. Fresh candidates come
+Verdicts are computed in `score_existing_position` at refresh, serialized on the
+published run's held-leg actions, and rendered on each Next Actions card with the
+leg's facts (credit versus mark, delta, DTE, earnings) as of that refresh. A
+CLOSE (including the loss stop) is shown most prominently, then ROLL and
+TAKE_PROFIT. ROLL targets are visible beside the verdict and included in the
+manual copy ticket. A ROTATE verdict was removed: it needed a prospective fee
+schedule the app never had, so it could not fire. Fresh candidates come
 only from the latest published run; stale, ineligible, or different-side quotes
 cannot justify a transition. No automatic orders are sent.
 
@@ -282,11 +278,20 @@ keys on "ITM with ex-div before expiry" rather than the exact
 extrinsic-value-vs-dividend comparison that decides early exercise; fabricating
 a payout figure would violate the broker-truth contract.
 
-Exit thresholds (`exit_profit_take_pct`, `exit_roll_dte`, `exit_delta`,
-`exit_deep_itm_pct`, `exit_stop_loss_pct`) are read from the portfolio context
-when present, but nothing populates those keys today and presets carry no exit
-fields, so the defaults above always apply. Preset-driving them is a known open
-gap, not implemented behaviour.
+Exit thresholds are explicit in every preset (v10): `exit_profit_take_pct`
+(50), `exit_stop_loss_pct` (-100, the mark reaching 2x the entry credit),
+`exit_delta` (0.65) and `exit_deep_itm_pct` (15), beside the per-preset
+`roll_dte`. They reach the scorer through the preset's screener profile
+(`core.position_scorer.exit_thresholds_from_context`). The offline replay found
+the loss stop and the early roll flipped the published-pick edge from negative
+to positive, so these are the highest-leverage settings. The values are the
+former defaults, unchanged across presets until the replay gives evidence to
+differ.
+
+A post-assignment share stop is only a replay study (`tools/replay_wheel.py`,
+"Post-assignment share stop"): it measures selling assigned shares at the first
+close 10/15/20% below the assignment strike while no call is open. The app
+applies no such rule.
 
 ## Entry timing guidance
 
@@ -323,26 +328,6 @@ The dashboard shows both, labels which is which, and never presents gross
 premium as progress toward the goal. Strategy evidence for the ranking itself is
 served by `GET /api/run/strategy-evidence` from the offline replay report and is
 display-only.
-
-## Expected trajectory (Monte Carlo, Moomoo-calibrated)
-
-`GET /api/portfolio/projection` extends the same snapshot history into an
-illustrative fan chart, not a strategy backtest or expected trading return.
-Deposits/withdrawals are not removed from its NAV history. `core/monte_carlo.py::project_nav` collapses bursts to one
-point per calendar day, drops zero/negative-NAV rows from failed broker reads
-(counted, not hidden), fits a geometric Brownian motion with exact
-inter-observation gaps (MLE drift/vol), and simulates daily log increments
-under a deterministic default seed — identical inputs always draw identical
-bands. The payload reports P10/P50/P90 bands, end-horizon and ever-hit
-probabilities for the 5x target, median first-hit ETA, calibration
-(mu/vol, sample size, window, seed), broker-fill corroboration as option-leg
-totals only (gross collected vs. buybacks vs. known fees; zero-price
-assignment/expiry movements counted separately), and warnings. Attributed
-per-trade P&L with unknowns stays on `/api/options/analytics/outcomes`.
-Below 4 daily points spanning 7 days the endpoint returns `insufficient`
-with the reason instead of a fabricated curve. Like pace, this is NAV
-change — market moves plus any deposits/withdrawals — not strategy return
-alone, and a projection is never a promise.
 
 ## Actionability
 
@@ -420,13 +405,13 @@ Moomoo's `update_time` is preserved verbatim and parsed as
 snapshot. Missing or invalid evidence fails closed while the market is open.
 Aged snapshots remain visible for diagnosis but cannot copy.
 
-This methodology does not claim positive expectancy. The scan ledger records
-versioned inputs, tiers, bid basis, blockers, and top-signal evidence for
-observability only.
+This methodology does not claim positive expectancy. Persisted run snapshots
+record versioned inputs, tiers, bid basis, blockers, and top-signal evidence for
+observability and for the offline replay.
 
 ## Wheel desk policy (2026-10-11)
 
-Preset v9 combines the v8 liquidity/cash/exit changes and v9 repair policy.
+Preset v10 combines the v8 liquidity/cash/exit changes, the v9 repair policy, and explicit v10 exit thresholds.
 
 | Value | Conservative | Balanced | Aggressive |
 |---|---:|---:|---:|

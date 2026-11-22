@@ -223,6 +223,29 @@ def _taken_links_for_run(db, view, env, account_id) -> list:
     return [link for link in read_taken_links(db, env, account_id) if link.get("run_id") == run_id]
 
 
+@bp.route("/link-suggestions", methods=["GET"])
+def get_link_suggestions():
+    """Recent unlinked short fills that match a published pick (read-only suggestions).
+
+    Local SQLite only. Nothing is recorded here: each suggestion is confirmed by
+    the owner through ``POST /api/run/taken``.
+    """
+    from api.routes.utils import error_response
+    from api.services.config import get_current_identity
+    from api.services.link_suggestions import suggest_links
+
+    db = _get_db()
+    if db is None:
+        return error_response("Database not available", status_code=503)
+    try:
+        env, account_id = get_current_identity()
+        suggestions = suggest_links(db, env, account_id)
+    except Exception as exc:
+        logger.warning("Link suggestions unavailable: %s", exc)
+        return error_response("Link suggestions unavailable", status_code=500)
+    return jsonify({"ok": True, "suggestions": suggestions, "count": len(suggestions)})
+
+
 @bp.route("/refresh", methods=["POST"])
 def refresh():
     """Start one bounded background refresh; returns 202 with attempt state."""

@@ -542,7 +542,6 @@ class OptionsDataService:
                     if screening_profile is not None and side == option_type
                     else self._screening_profile_provider.get_screening_profile(
                         side,
-                        growth_mode_config=self._get_config().get("growth_mode", {}),
                     )
                 )
                 logger.debug(
@@ -643,7 +642,6 @@ class OptionsDataService:
                     if screening_profile is not None
                     else self._screening_profile_provider.get_screening_profile(
                         side,
-                        growth_mode_config=self._get_config().get("growth_mode", {}),
                     )
                 )
                 candidates = []
@@ -723,7 +721,6 @@ class OptionsDataService:
             if option_type in ["CALL", "PUT"]:
                 profile = self._screening_profile_provider.get_screening_profile(
                     option_type,
-                    growth_mode_config=self._get_config().get("growth_mode", {}),
                 )
                 min_dte = profile.get("min_dte", 0)
                 max_dte = profile.get("max_dte", 365)

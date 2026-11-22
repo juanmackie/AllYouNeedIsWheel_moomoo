@@ -244,3 +244,16 @@ OOS-gated); (d) PyTorch + per-ticker training conflicts with the lean Windows-lo
 desk and with watchlist-only, Moomoo-only actionability (external models may diagnose, never create
 picks). Methodology (causal features, frozen-weights OOS, cost-aware evaluation) already matches
 replay_signals.py; nothing to import.
+
+## Decision (2026-11-23): the speculative model backlog is closed
+
+Kronos, TimesFM, a LightGBM ranker (R4), the PEAD screen (R5, already measured as
+no edge above) and the vol-forecast feature (R6) are closed, not deferred. None has
+a demonstrated need: the working baseline (the published-pick ranking) loses in the
+replay, the only measured lever is exit discipline (now explicit in preset v10), and
+the out-of-sample gate (at least 8 resolved cohorts) is not met. Reopen a model only
+when a simple, measured baseline beats the pool out of sample and a specific
+decision needs the model. Until then these items need no code, dependency or
+`_tmp/` experiment. The `rank_key` order stays frozen until at least 8 resolved
+out-of-sample cohorts confirm a replacement.
+

@@ -4,7 +4,7 @@
 
 ## Purpose
 
-`api/routes/` exposes Flask blueprints for run, settings, watchlist, options, portfolio (incl. alerts), roll-pressure, earnings, ledger, and source-policy endpoints.
+`api/routes/` exposes Flask blueprints for run, settings, watchlist, options, portfolio, earnings, and source-policy endpoints.
 
 ## Ownership
 

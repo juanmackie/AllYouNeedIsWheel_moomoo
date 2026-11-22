@@ -63,6 +63,24 @@ class TestRunRoute(unittest.TestCase):
         self.assertEqual(snapshot["run"]["status"], "ready")
         self.assertTrue(snapshot["tradeable"])
 
+    def test_link_suggestions_are_read_only_and_failures_are_visible(self):
+        suggestion = {"run_id": "run-1", "recommendation": {"ticker": "AAPL"}}
+        with (
+            patch("api.services.link_suggestions.suggest_links", return_value=[suggestion]) as suggest,
+            patch("api.services.config.get_current_identity", return_value=("REAL", "acct-1")),
+            self.app.test_client() as client,
+        ):
+            ok = client.get("/api/run/link-suggestions")
+            suggest.side_effect = RuntimeError("db down")
+            failed = client.get("/api/run/link-suggestions")
+            posted = client.post("/api/run/link-suggestions")
+
+        self.assertEqual(ok.get_json(), {"ok": True, "count": 1, "suggestions": [suggestion]})
+        suggest.assert_any_call(self.db, "REAL", "acct-1")
+        # An unavailable read is an error, not an empty "nothing to confirm" answer.
+        self.assertEqual(failed.status_code, 500)
+        self.assertEqual(posted.status_code, 405)
+
     def test_get_run_exposes_only_the_current_runs_taken_links(self):
         snapshot = {
             "run": {

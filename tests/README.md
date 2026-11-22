@@ -21,7 +21,7 @@ npm run test:e2e
 ```
 
 The e2e suite (`tests/e2e/smoke.spec.js`) asserts the one-screen dashboard
-scaffolds render (run strip, options table, position monitor, top
+scaffolds render (run strip, next actions, top
 recommendations), the read-only signal is visible, and no execution-capable
 controls exist. It does not require broker data — panels may show empty/error
 states when OpenD is unavailable. Set `E2E_BASE_URL` to target another port.
@@ -40,7 +40,7 @@ used by these fixtures.
 Focused shortlist checks:
 
 ```bash
-uv run python scripts/ci_pytest.py tests/test_connection.py tests/test_wheel_decision.py tests/test_score_regression.py tests/test_presets.py tests/test_portfolio_context.py tests/test_recommendations.py tests/test_run_model.py tests/test_wheel_parity.py tests/test_scan_ledger.py tests/test_routes_options.py tests/test_routes_run.py -q
+uv run python scripts/ci_pytest.py tests/test_connection.py tests/test_wheel_decision.py tests/test_score_regression.py tests/test_presets.py tests/test_portfolio_context.py tests/test_recommendations.py tests/test_run_model.py tests/test_wheel_parity.py tests/test_routes_options.py tests/test_routes_run.py -q
 npm test -- tests/frontend/top-recommendations.test.js
 ```
 
@@ -208,7 +208,7 @@ Startup and refresh responsiveness checks:
    from synthetic fixtures or missing deal rows.
 2. Refresh with logged-in OpenD. Scan status/warnings stay first; Next actions
    show each held short, free share lot, odd lot, and combined cash plan.
-3. Check v9 liquidity floors, one strike per ticker, 35% ticker/leveraged caps,
+3. Check v10 liquidity floors, one strike per ticker, 35% ticker/leveraged caps,
    10% reserve, and named underwater-holding skips against broker cash.
 4. With the market closed, copy a staged close/roll and combined cash plan.
    Confirm every leg is checked, close ask/open bid are fresh, changed quantities

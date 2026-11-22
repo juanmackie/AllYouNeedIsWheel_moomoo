@@ -127,10 +127,48 @@ function renderCampaigns(root, campaigns, actions) {
     return true;
 }
 
+function earningsLabel(days) {
+    if (days === null || days === undefined) return null;
+    return days <= 0 ? 'earnings today' : `earnings in ${days}d`;
+}
+
+/**
+ * One line of live-leg facts for a held contract, read from the published run
+ * (entry credit vs mark, delta, DTE, earnings). Unknown values are omitted,
+ * never shown as zero.
+ */
+export function positionLine(action) {
+    const p = action?.position;
+    if (!p) return null;
+    const parts = [`short ×${p.quantity ?? '—'}`];
+    if (p.dte != null) parts.push(`${p.dte} DTE`);
+    const entry = Number(p.entry_credit);
+    const mark = Number(p.mark);
+    if (entry > 0 && mark > 0) {
+        const pct = ((entry - mark) / entry) * 100;
+        const dollars = (entry - mark) * 100 * (Number(p.quantity) || 1);
+        const sign = dollars >= 0 ? '+' : '-';
+        parts.push(`credit ${money(entry)} → mark ${money(mark)} (${pct >= 0 ? '+' : ''}${pct.toFixed(0)}%, ${sign}$${Math.abs(dollars).toFixed(0)})`);
+    } else {
+        if (entry > 0) parts.push(`credit ${money(entry)}`);
+        if (mark > 0) parts.push(`mark ${money(mark)}`);
+    }
+    if (Number(p.delta) > 0) parts.push(`delta ${Number(p.delta).toFixed(2)}`);
+    if (Number(p.otm_pct) < 0) parts.push(`ITM ${Math.abs(Number(p.otm_pct)).toFixed(1)}%`);
+    if (p.roll_pressure != null && Number.isFinite(Number(p.roll_pressure))) {
+        parts.push(`roll pressure ${Number(p.roll_pressure).toFixed(0)}`);
+    }
+    const er = earningsLabel(p.days_to_earnings);
+    if (er) parts.push(er);
+    parts.push('as of the published run');
+    return parts.join(' · ');
+}
+
 function makeActionCard(action, snapshot, changeStatus = null) {
     const ticker = String(action?.underlying || '—').toUpperCase();
     const card = document.createElement('article');
     card.className = 'next-action-card border p-3';
+    card.dataset.verdict = String(action?.verdict || '').toUpperCase();
     if (changeStatus) card.dataset.change = changeStatus;
     const head = document.createElement('div');
     head.className = 'd-flex flex-wrap align-items-center gap-2 mb-2';
@@ -142,6 +180,9 @@ function makeActionCard(action, snapshot, changeStatus = null) {
     if (action?.wheel_state) text(head, 'span', String(action.wheel_state).replaceAll('_', ' '), 'small text-muted');
     if (action?.deadline) text(head, 'span', `by ${String(action.deadline).replaceAll('_', ' ')}`, 'small text-muted');
     card.appendChild(head);
+
+    const holding = positionLine(action);
+    if (holding) text(card, 'p', holding, 'small mb-2 next-action-position');
 
     const reasons = normalizeReasons(action);
     if (reasons.length) {

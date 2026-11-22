@@ -306,3 +306,50 @@ def test_cli_uses_readonly_database_and_cached_prices_and_writes_labeled_reports
     assert "called_away" in markdown
     assert "not actual fills or a portfolio backtest" in markdown
     assert db.read_bytes() == before
+
+
+def falling_prices(drop_close=40):
+    rows = [
+        ("2026-10-05", 51),
+        ("2026-10-09", 45),
+        ("2026-10-12", drop_close),
+        ("2026-10-16", 49),
+        ("2026-10-19", 50),
+        ("2026-10-23", 55),
+    ]
+
+    def series(spy=False):
+        return build_series([{"date": d, "open": 100 if spy else p, "close": 100 if spy else p} for d, p in rows])
+
+    return {"AAA": series(), "SPY": series(True)}
+
+
+def test_share_stop_study_locks_the_loss_when_assigned_shares_fall_then_recover():
+    # Assigned at 50 on 10-09 (close 45); 10-12 closes 40 (20% below the strike); later recovery to 55.
+    result = run([snapshot("2026-10-05", [signal()])], falling_prices())
+    path = result["paths"][0]
+    stops = path["share_stops"]
+
+    assert path["status"] == "shares_open"
+    # Levels are 45 / 42.5 / 40 below 50: the 10-09 assignment-day close is never a stop day,
+    # so the 10% level trips on 10-12 (close 40) like the others.
+    assert stops["0.1"]["stopped_on"] == stops["0.15"]["stopped_on"] == stops["0.2"]["stopped_on"] == "2026-10-12"
+    # Premium 100 - 0.65, share purchase and sale fees (1 each), sold at 40 versus bought at 50.
+    assert stops["0.2"]["pnl_by_slippage"]["0.0"] == pytest.approx(100 - 0.65 - 5000 - 1 + 4000 - 1)
+    study = result["share_stop_study"]
+    assert study["paths"] == 1
+    assert study["levels"]["0.2"]["triggered"] == 1
+    # Holding to the 55 recovery beats the stopped loss, and the study says so rather than hiding it.
+    assert study["levels"]["0.2"]["mean_change_vs_base"] < 0
+
+
+def test_share_stop_ignores_closes_while_a_call_is_open_and_unassigned_paths_have_none():
+    # Open 52 call covers 10-12 and the 10-19 call covers 10-19; the other closes are above every level.
+    assert run(cycle())["paths"][0]["share_stops"] == {"0.1": None, "0.15": None, "0.2": None}
+    # The same dip while a call is open is not a stop day.
+    covered = [snapshot("2026-10-05", [signal()]), snapshot("2026-10-12", [signal("CALL", 52, "2026-10-16")])]
+    stops = run(covered, falling_prices())["paths"][0]["share_stops"]
+    assert stops["0.2"] is None
+    unassigned = cycle()
+    unassigned[0]["signals"][0]["strike"] = 40
+    assert run(unassigned)["paths"][0]["share_stops"] is None

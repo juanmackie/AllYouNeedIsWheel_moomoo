@@ -40,6 +40,7 @@ or parity test in `tests/test_wheel_parity.py` / `tests/test_run_model.py` /
 | aiosqlite | Existing SQLite pool retained (serialized access already) |
 | Multi-strategy/LLM/catalyst UI surfaces | Removed in step 11 |
 | Order-capable SDK examples (`opend-skills`) | Removed from both repos; official docs referenced only |
+| Monte Carlo NAV projection, supplementary options table, live roll-pressure position table, scan ledger API, `capital_recovery` section, `ROTATE` verdict (2026-11-23 consolidation) | No decision used them: the projection fit a Gaussian walk to deposit-contaminated NAV, the table did not change shortlist rank, and the others duplicated the published run or could not fire. Recover from git history |
 
 ## Migration rule
 

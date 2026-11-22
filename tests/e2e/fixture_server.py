@@ -311,7 +311,7 @@ class StubRecommendationEngine:
             self._db.set_setting("wheel_preset", key)
         return True
 
-    def get_top_recommendations(self, limit=3, progress_callback=None):
+    def get_top_recommendations(self, limit=3, progress_callback=None, portfolio_context=None):
         fixture = _snapshot_fixture()
         refresh = fixture.get("refresh", {})
         mode = refresh.get("mode", "fast")

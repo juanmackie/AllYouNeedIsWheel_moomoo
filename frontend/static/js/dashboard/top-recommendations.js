@@ -7,7 +7,7 @@ import { buildTicketText, copyEligibility, contractFingerprint, isTaken as ticke
 export { buildTicketText, copyEligibility, contractFingerprint, isTaken } from './ticket.js';
 import { initPresetSelector } from './preset-selector.js';
 import { formatCurrency, formatPercent } from '../utils/formatters.js';
-import { showPanelLoading, finishPanelLoading, failPanelLoading } from './options-table-rendering.js';
+import { showPanelLoading, finishPanelLoading, failPanelLoading } from './panel-loading.js';
 import StateModel from '../utils/state-model.js';
 
 // Module state
@@ -1149,81 +1149,6 @@ function renderBlockedSignals(blocked) {
     blockedListEl.replaceChildren(...rowNodes);
 }
 
-function renderCapitalRecovery(result) {
-    const section = document.getElementById('capital-recovery-section');
-    const container = document.getElementById('capital-recovery-cards');
-    if (!section || !container) return;
-    // The campaign record now owns basis and break-even guidance for the same
-    // held lots. Retire the legacy card only when the replacement has data.
-    if (Array.isArray(result?.campaigns) && result.campaigns.length > 0) {
-        section.classList.add('d-none');
-        container.replaceChildren();
-        return;
-    }
-
-    const cards = Array.isArray(result?.capital_recovery) ? result.capital_recovery : [];
-    if (cards.length === 0) {
-        section.classList.add('d-none');
-        container.replaceChildren();
-        return;
-    }
-
-    const contractLabel = (candidate) => candidate
-        ? `${candidate.strike ?? '—'} ${candidate.expiration ?? ''}`
-        : 'No qualifying contract';
-    const dailyReturn = (candidate) => {
-        const rate = Number(candidate?.capital_velocity_per_day);
-        return Number.isFinite(rate) ? `${formatPercent(rate * 100)}/day` : '—';
-    };
-    const appendLine = (list, label, value) => {
-        const term = document.createElement('dt');
-        term.textContent = label;
-        const description = document.createElement('dd');
-        description.textContent = value;
-        list.append(term, description);
-    };
-
-    const nodes = cards.map((card) => {
-        const above = card.best_call_at_or_above_basis;
-        const below = card.best_call_below_basis;
-        const csp = card.best_csp_opportunity;
-        const opportunityRate = Number(card.opportunity_return_per_day_pct);
-        const opportunityText = csp && Number.isFinite(opportunityRate)
-            ? `${csp.ticker} ${contractLabel(csp)} · ${formatPercent(opportunityRate)}/day`
-            : 'No qualifying CSP opportunity available';
-        const perContractLoss = Number(below?.loss_if_called);
-        const totalLoss = Number(below?.loss_if_called_total);
-        const belowLoss = below
-            ? `${formatCurrency(Number.isFinite(perContractLoss) ? perContractLoss : 0)} per contract${totalLoss > perContractLoss ? `; ${formatCurrency(totalLoss)} at available size` : ''}`
-            : 'No below-basis call found';
-
-        const column = document.createElement('div');
-        column.className = 'col-lg-4';
-        const article = document.createElement('article');
-        article.className = 'border rounded p-3 h-100';
-        const title = document.createElement('h4');
-        title.className = 'fs-6 fw-bold';
-        title.textContent = `${card.ticker || 'Unknown'} · ${card.shares ?? 0} shares`;
-        const basis = document.createElement('div');
-        basis.className = 'small text-muted mb-2';
-        basis.textContent = `Broker basis: ${card.basis_per_share == null ? 'Unavailable' : formatCurrency(Number(card.basis_per_share))} / share · ${card.available_contracts ?? 0} covered-call contracts available`;
-        const notice = document.createElement('p');
-        notice.className = 'small text-warning mb-3';
-        notice.textContent = card.basis_notice || '';
-        const details = document.createElement('dl');
-        details.className = 'small mb-0';
-        appendLine(details, 'Best call at/above basis', `${contractLabel(above)} · ${dailyReturn(above)}`);
-        appendLine(details, 'Best below-basis call (blocked from copy)', `${contractLabel(below)} · loss if called: ${belowLoss}`);
-        appendLine(details, 'Best CSP opportunity cost', opportunityText);
-        article.append(title, basis, notice, details);
-        column.append(article);
-        return column;
-    });
-
-    container.replaceChildren(...nodes);
-    section.classList.remove('d-none');
-}
-
 /**
  * Update buying power indicator
  * @param {Object} result - API response
@@ -1596,7 +1521,6 @@ function renderRecommendations(result, timestamp, cacheInfo = null) {
     // Full rejection explanations stay accessible under "Ticker diagnostics".
     // The served snapshot carries them as `rejected` (engine `blocked_signals`).
     renderBlockedSignals(result?.rejected ?? result?.blocked_signals ?? []);
-    renderCapitalRecovery(result);
 
     // Two always-visible lanes: Top 3 CSP (+ remaining) and Top 3 CC
     // (+ remaining). Fall back to the legacy combined grid only when the
@@ -1609,8 +1533,7 @@ function renderRecommendations(result, timestamp, cacheInfo = null) {
 
     const hasSignals = (result?.signals?.length > 0)
         || (Array.isArray(result?.csp_picks) && result.csp_picks.length > 0)
-        || (Array.isArray(result?.cc_decisions) && result.cc_decisions.length > 0)
-        || (Array.isArray(result?.capital_recovery) && result.capital_recovery.length > 0);
+        || (Array.isArray(result?.cc_decisions) && result.cc_decisions.length > 0);
     if (hasSignals) {
         showContent();
         updateTimestamp(timestamp, cacheInfo);

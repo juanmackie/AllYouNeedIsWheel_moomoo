@@ -112,7 +112,7 @@ class OptionsService:
 
     def get_effective_watchlist(self):
         """Get effective watchlist (delegates to watchlist_manager)"""
-        return self.watchlist_manager.get_effective_watchlist(growth_mode_config=self.config.get("growth_mode", {}))
+        return self.watchlist_manager.get_effective_watchlist()
 
     def _get_screening_profile(self, option_type, dte=None, profile_type=None):
         """Get screening profile (delegates to watchlist_manager)"""
@@ -120,7 +120,6 @@ class OptionsService:
             option_type,
             dte,
             profile_type,
-            growth_mode_config=self.config.get("growth_mode", {}),
         )
 
     def _get_candidate_expirations(self, conn, ticker, profile, expiration=None):

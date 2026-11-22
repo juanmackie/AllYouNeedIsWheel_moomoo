@@ -43,6 +43,14 @@ export async function markRecommendationTaken({ run_id, ticker, option_type, exp
     return payload || {};
 }
 
+/** Unlinked fills that match a recent published pick (read-only suggestions). */
+export async function fetchLinkSuggestions() {
+    const response = await fetchWithTimeout('/api/run/link-suggestions', { headers: { 'Cache-Control': 'no-cache' } }, 15000);
+    const payload = await readJsonSafely(response);
+    if (!response.ok) throw new Error(payload?.error || `HTTP error ${response.status}`);
+    return Array.isArray(payload?.suggestions) ? payload.suggestions : [];
+}
+
 /**
  * Read-only copy revalidation, called immediately before a clipboard write.
  * The backend re-checks the CURRENT snapshot (run id + contract) and, for

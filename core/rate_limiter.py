@@ -102,6 +102,17 @@ class RateLimiter:
                 self._min_request_spacing,
             )
 
+    def _burst_rule_applies(self):
+        """Whether burst detection can add protection beyond the sliding window.
+
+        A burst rule whose threshold reaches the window quota over a window at
+        least as long is already enforced by the quota wait itself. Applying its
+        cooldown as well only adds delay, so it is skipped for such limiters.
+        """
+        return not (
+            self.burst_threshold >= self.max_requests_per_window and self.burst_window >= self.rate_limit_window
+        )
+
     def check_rate_limit(self):
         """
         Check and enforce rate limiting for API requests.
@@ -119,7 +130,7 @@ class RateLimiter:
             scheduled_time = now
 
             recent_requests = [ts for ts in self._request_timestamps if now - ts < self.burst_window]
-            if len(recent_requests) >= self.burst_threshold:
+            if self._burst_rule_applies() and len(recent_requests) >= self.burst_threshold:
                 scheduled_time = max(scheduled_time, now + self._burst_cooldown_seconds)
                 wait_reason = (
                     f"Burst detected ({len(recent_requests)} requests in {self.burst_window}s). "

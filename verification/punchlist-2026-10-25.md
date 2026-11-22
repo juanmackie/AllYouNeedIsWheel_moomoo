@@ -18,10 +18,11 @@ Gate state before this review: `verification/run.sh` GREEN
    previously exited with `[Errno 13]`. The harness redirects in
    `verification/run.sh` and `tests/conftest.py` stay as deliberate isolation.
 
-2. **[gate coverage] honest-unknown-outcomes not yet driven by the control.**
-   `verification/features/honest-unknown-outcomes.md` is mapped but the drive
-   (assert `unknown` for unmeasured totals, no profit-green gross yield) needs
-   pinned frontend selectors. Add behind a stage flag in `verification/run.sh`.
+2. **[gate coverage] RESOLVED 2026-11-23 — honest-unknown-outcomes is driven by `tests/e2e/return-labels.spec.js`.**
+   The browser spec asserts `unknown` for unmeasured growth performance and an
+   em dash for a failed history read (see
+   `verification/features/honest-unknown-outcomes.md`). `verification/run.sh`
+   stays curl-only and does not drive it.
 
 3. **[process] Review->punchlist handoffs are now gated but the muscle is new.**
    The user's Claude logs show the "review the repo, punchlist everything"

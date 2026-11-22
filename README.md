@@ -97,8 +97,8 @@ or a verified edge. The Account P&L panel is the account-level truth: cash from
 every broker fill plus current broker marks, per underlying, including share
 gains and losses after assignment. Outcomes measure supported realized option
 legs after known fees; they exclude underlying P&L and unresolved lifecycles. Efficiency is shown
-in basis points/day, not dollars/day. Growth and Monte Carlo use unadjusted NAV;
-deposits can look like growth, so neither is a strategy performance backtest.
+in basis points/day, not dollars/day. Growth pace uses unadjusted NAV;
+deposits can look like growth, so it is not a strategy performance backtest.
 
 Financial evidence (fills, cash flows, portfolio snapshots, published runs and
 trade links) now survives startup without age-based deletion. Caches and scan
@@ -138,7 +138,7 @@ Key pieces:
   each carrying its `target_account_multiple` growth objective.
 - `core/exit_playbook.py` — deterministic HOLD/TAKE_PROFIT/ROLL/CLOSE verdicts
   for open short options (profit-capture %, roll DTE window, delta breach,
-  deep-ITM, earnings-in-window), surfaced on the position monitor.
+  deep-ITM, earnings-in-window), surfaced on the Next Actions cards.
 - `core/position_diff.py` + `core/portfolio_snapshot.py` — per-run portfolio
   snapshots and trade-event inference (entry/exit/roll/assignment) feeding the
   persisted journal and win-rate analytics.
@@ -154,7 +154,7 @@ Key pieces:
   risk info), and deterministic executable return on deployed capital ranking
   with executable-bid premium velocity as the tie-break.
 - `api/routes/` — `run`, `settings`, `watchlist`, `options`, `portfolio`,
-  `roll_pressure`, `alerts`, `earnings`, `ledger`, `source_policy`.
+  `earnings`, `source_policy`.
 
 ## Prerequisites
 

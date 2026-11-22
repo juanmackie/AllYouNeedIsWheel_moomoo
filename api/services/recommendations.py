@@ -33,6 +33,13 @@ from core.wheel_decision import WheelDecision, score_contract
 logger = logging.getLogger("api.services.recommendations")
 
 
+# Per-symbol scan statuses for symbols whose chain discovery was skipped with a
+# stated reason. They count as covered (an explicit skip, not a missing symbol).
+STATUS_SKIPPED_LEVERAGED_ETF = "skipped_leveraged_etf"
+STATUS_SKIPPED_UNAFFORDABLE = "skipped_unaffordable"
+COVERED_SCAN_STATUSES = frozenset({"scanned", "skipped", STATUS_SKIPPED_LEVERAGED_ETF, STATUS_SKIPPED_UNAFFORDABLE})
+
+
 def _is_valid_external_option(option: dict, stock_price: float) -> bool:
     """Return True when an external option payload has the minimum safe fields."""
     try:
@@ -64,96 +71,6 @@ def _normalize_source(value, fallback=""):
     return fallback
 
 
-def _build_capital_recovery_cards(positions, calls_by_ticker, best_csp, available_contracts_by_ticker=None):
-    """Build read-only recovery context using broker average cost as the safe basis."""
-    calls_by_underlying = {}
-    for ticker, candidates in (calls_by_ticker or {}).items():
-        key = canonical_underlying(ticker).upper()
-        calls_by_underlying.setdefault(key, []).extend(candidates or [])
-
-    available_by_underlying = {
-        canonical_underlying(ticker).upper(): max(0, floor(safe_float(count)))
-        for ticker, count in (available_contracts_by_ticker or {}).items()
-    }
-    csp_rate = safe_float((best_csp or {}).get("capital_velocity_per_day"))
-    csp_summary = None
-    if best_csp and csp_rate > 0:
-        csp_summary = {
-            "ticker": best_csp.get("ticker", ""),
-            "strike": best_csp.get("strike"),
-            "expiration": best_csp.get("expiration", ""),
-            "capital_velocity_per_day": csp_rate,
-        }
-
-    cards = []
-    for ticker, position in (positions or {}).items():
-        # Portfolio context also carries individual OPT rows for roll and exit
-        # diagnostics. Recovery cards describe share inventory, so option
-        # contracts must never be interpreted as stock quantity or basis.
-        if str((position or {}).get("security_type", "STK") or "STK").upper() != "STK":
-            continue
-        key = canonical_underlying(ticker).upper()
-        shares = safe_float((position or {}).get("position"))
-        basis = safe_float((position or {}).get("avg_cost"))
-        basis = basis if basis > 0 else None
-        available = available_by_underlying.get(key, max(0, floor(shares / 100)))
-        above_basis = []
-        below_basis = []
-
-        for candidate in calls_by_underlying.get(key, []):
-            decision = candidate.get("wheel_decision") or {}
-            blocker_codes = candidate.get("blocked_reason_codes") or decision.get("blocked_reason_codes") or []
-            hard_blockers = candidate.get("hard_blockers") or decision.get("hard_blockers") or []
-            is_below_basis_block = set(blocker_codes) == {"below_cost_basis"}
-            if hard_blockers and not is_below_basis_block:
-                continue
-            strike = safe_float(candidate.get("strike"))
-            if basis is None or strike <= 0:
-                continue
-            pnl = candidate.get("if_called_pnl_vs_basis", decision.get("if_called_pnl_vs_basis"))
-            if pnl is None:
-                pnl = (strike - basis + safe_float(candidate.get("bid"))) * 100
-            pnl = safe_float(pnl)
-            summary = {
-                "strike": strike,
-                "expiration": candidate.get("expiration", ""),
-                "bid": safe_float(candidate.get("bid")),
-                "capital_velocity_per_day": safe_float(candidate.get("capital_velocity_per_day")),
-                "if_called_pnl_vs_basis": round(pnl, 2),
-                "loss_if_called": round(max(0.0, -pnl), 2),
-                "loss_if_called_total": round(max(0.0, -pnl) * available, 2),
-                "copy_eligible": bool(candidate.get("copy_eligible", decision.get("copy_eligible", False))),
-            }
-            if is_below_basis_block and strike < basis:
-                below_basis.append(summary)
-            elif not hard_blockers and strike >= basis:
-                above_basis.append(summary)
-
-        best_above = max(above_basis, key=lambda item: item["capital_velocity_per_day"], default=None)
-        best_below = max(below_basis, key=lambda item: item["capital_velocity_per_day"], default=None)
-        cards.append(
-            {
-                "ticker": str(ticker),
-                "shares": shares,
-                "available_contracts": available,
-                "basis_per_share": basis,
-                "basis_source": "moomoo_avg_cost" if basis is not None else None,
-                "basis_notice": (
-                    "Moomoo average cost is the conservative basis; historical option credits excluded "
-                    "because fill-history completeness is unverified."
-                    if basis is not None
-                    else "Moomoo average-cost basis unavailable; no adjusted basis is shown."
-                ),
-                "best_call_at_or_above_basis": best_above,
-                "best_call_below_basis": best_below,
-                "best_csp_opportunity": csp_summary,
-                "opportunity_return_per_day_pct": round(csp_rate * 100, 5) if csp_summary else None,
-            }
-        )
-
-    return sorted(cards, key=lambda item: item["ticker"].upper())
-
-
 def _make_failed_csp_decision(ticker: str, contract: dict, reason: str, reason_codes: list[str]) -> WheelDecision:
     """Create a blocked watchlist CSP decision before composite scoring."""
     return WheelDecision(
@@ -176,8 +93,7 @@ def _format_decision_to_candidate(
     """
     Standardised result dict from a WheelDecision for CSP candidates.
 
-    Shared by both Moomoo and yfinance CSP paths so that fields
-    never diverge between data sources.
+    Single formatter for CSP candidates so the card fields never diverge between lanes.
     """
     warnings = list(decision.warnings)
     if extra_warnings:
@@ -270,8 +186,8 @@ class RecommendationEngine:
         self._watchlist_provider = watchlist_provider
         self._options_data_provider = options_data_provider
         self._cash_calculator_provider = cash_calculator_provider
-        self._yfinance_cache = {}
-        self._yfinance_cache_ttl = 300  # 5 minutes
+        self._evidence_cache = {}
+        self._evidence_cache_ttl = 300  # 5 minutes
         # Versioned risk preset (replaces growth mode + granular overrides)
         from core.presets import WHEEL_PRESETS, get_preset
 
@@ -329,7 +245,7 @@ class RecommendationEngine:
     def _is_cache_valid(self, entry):
         if not entry or "timestamp" not in entry:
             return False
-        return (datetime.now() - entry["timestamp"]).total_seconds() < self._yfinance_cache_ttl
+        return (datetime.now() - entry["timestamp"]).total_seconds() < self._evidence_cache_ttl
 
     def _cached_watchlist_evidence_key(self, ticker: str) -> tuple:
         # Raw broker evidence is invariant to preset/cash/reservation state, so
@@ -338,13 +254,13 @@ class RecommendationEngine:
         return (ticker,)
 
     def _get_cached_watchlist_evidence(self, ticker):
-        entry = self._yfinance_cache.get(self._cached_watchlist_evidence_key(ticker))
+        entry = self._evidence_cache.get(self._cached_watchlist_evidence_key(ticker))
         if isinstance(entry, dict) and self._is_cache_valid(entry):
             return entry["data"]
         return None
 
     def _set_cached_watchlist_evidence(self, ticker, evidence):
-        self._yfinance_cache[self._cached_watchlist_evidence_key(ticker)] = {
+        self._evidence_cache[self._cached_watchlist_evidence_key(ticker)] = {
             "data": evidence,
             "timestamp": datetime.now(),
         }
@@ -449,6 +365,45 @@ class RecommendationEngine:
                     )
                 )
         return skipped, prices
+
+    def _prefilter_discovery(self, tickers, prices, portfolio_context, positions):
+        """Name the symbols whose chain discovery cannot yield a copyable CSP.
+
+        Each is skipped with a stated reason and still counts toward coverage
+        (honest skip, not a silent drop). Only non-held symbols with a fresh
+        broker price are skipped; held symbols keep full discovery for
+        covered-call and roll evidence. Returns ``{ticker: (status, diagnostic)}``.
+
+        * ``skipped_leveraged_etf``: the tail-risk gate makes every new put on a
+          leveraged/inverse ETF research-only, so discovery spends the 10-per-30s
+          chain quota on candidates that can never be copied.
+        * ``skipped_unaffordable``: no strike in the OTM window fits the free CSP
+          cash. Not applied at zero cash, where every symbol stays visible as a
+          research-only plan.
+        """
+        leveraged = {
+            earnings_underlying_ticker(str(t or "")).upper() for t in self.config.get("leveraged_etf_tickers", [])
+        }
+        leveraged.discard("")
+        cash = safe_float(portfolio_context.get("cash_available_for_csp"))
+        skipped = {}
+        for ticker in tickers:
+            if ticker in positions or ticker not in prices:
+                continue
+            price = safe_float(prices[ticker].get("last_price"))
+            if earnings_underlying_ticker(str(ticker)).upper() in leveraged:
+                skipped[ticker] = (
+                    STATUS_SKIPPED_LEVERAGED_ETF,
+                    self._make_skip_diagnostic(
+                        ticker,
+                        "leveraged_etf",
+                        "Leveraged/inverse ETF: new puts are research-only, so chain discovery was skipped",
+                    ),
+                )
+            elif cash > 0 and not self._has_any_affordable_otm_strike(price, portfolio_context):
+                # _precheck_watchlist_cash_fit already recorded the no_cash_fit diagnostic.
+                skipped[ticker] = (STATUS_SKIPPED_UNAFFORDABLE, None)
+        return skipped
 
     def _score_csp_contract(
         self, contract, ticker, stock_price, dte, portfolio_context, research_only_mode: bool = False
@@ -556,7 +511,7 @@ class RecommendationEngine:
         calls_before = conn._option_chain_rate_limiter.get_stats()["api_calls_count"]
         cached = 0
         for index, ticker in enumerate(tickers):
-            self._yfinance_cache.pop(self._cached_watchlist_evidence_key(ticker), None)
+            self._evidence_cache.pop(self._cached_watchlist_evidence_key(ticker), None)
             try:
                 was_cached = get_contract_directory(conn, self.db, ticker, start, end, discover=False) is not None
                 contracts = get_contract_directory(conn, self.db, ticker, start, end)
@@ -846,14 +801,6 @@ class RecommendationEngine:
         logger.info(f"Getting top {limit} signals (preset={self._preset.key})")
         start_time = time.time()
 
-        from core.scan_ledger import (
-            ScanLedgerEntry,
-            compute_config_hash,
-            compute_portfolio_hash,
-            extract_data_sources,
-        )
-        from db.scan_ledger_repository import ScanLedgerRepository
-
         try:
             # Preset is resolved in __init__; nothing to reconfigure per run.
             # Ensure connection
@@ -861,17 +808,6 @@ class RecommendationEngine:
             conn = self._get_connection()
             logger.info(f"[TIMING] Get connection: {time.time() - conn_start:.2f}s")
             if not conn:
-                try:
-                    entry = ScanLedgerEntry(
-                        scan_type="recommendations",
-                        config_hash=compute_config_hash(self.config or {}),
-                        portfolio_hash="unknown",
-                        elapsed_seconds=time.time() - start_time,
-                        error_message="Failed to establish connection to moomoo",
-                    )
-                    ScanLedgerRepository(self.db).record(entry)
-                except Exception:
-                    logger.debug("Scan ledger write skipped (connection failure)", exc_info=True)
                 return {"error": "Failed to establish connection to moomoo"}
 
             portfolio_context = self._resolve_run_portfolio_context(portfolio_context)
@@ -946,20 +882,6 @@ class RecommendationEngine:
             )
 
             if not positions and not effective_watchlist:
-                try:
-                    entry = ScanLedgerEntry(
-                        scan_type="recommendations",
-                        config_hash=compute_config_hash(self.config or {}),
-                        portfolio_hash=compute_portfolio_hash(portfolio_context),
-                        elapsed_seconds=time.time() - start_time,
-                        total_candidates=0,
-                        passed_count=0,
-                        blocked_count=0,
-                        data_sources=extract_data_sources(portfolio_context),
-                    )
-                    ScanLedgerRepository(self.db).record(entry)
-                except Exception:
-                    logger.debug("Scan ledger write skipped (empty scan)", exc_info=True)
                 return {
                     "success": True,
                     "count": 0,
@@ -994,7 +916,6 @@ class RecommendationEngine:
             covered_call_candidates = []
             roll_candidates = []
             call_rejections = []
-            recovery_call_candidates_by_ticker = {}
             available_call_contracts_by_ticker = {}
             watchlist_csp_candidates = []
 
@@ -1030,11 +951,17 @@ class RecommendationEngine:
                 prechecked, prices = self._precheck_watchlist_cash_fit(conn, effective_watchlist, portfolio_context)
                 scan_quote_fetched_at = {ticker: datetime.now(timezone.utc).isoformat() for ticker in prices}
                 skipped_csp_diagnostics.extend(prechecked)
+                prefiltered = self._prefilter_discovery(effective_watchlist, prices, portfolio_context, positions)
+                for ticker, (status, diagnostic) in prefiltered.items():
+                    scan_status_by_ticker[ticker] = status
+                    if diagnostic:
+                        skipped_csp_diagnostics.append(diagnostic)
+                scan_watchlist = [ticker for ticker in effective_watchlist if ticker not in prefiltered]
                 start, end = self._csp_discovery_window()
                 ranges = list(contract_windows(start, end))
                 missing_calls = 0
                 chain_symbol_count = 0
-                for ticker in effective_watchlist:
+                for ticker in scan_watchlist:
                     missing = sum(
                         get_contract_directory(conn, self.db, ticker, first, last, discover=False) is None
                         for first, last in ranges
@@ -1042,7 +969,7 @@ class RecommendationEngine:
                     missing_calls += missing
                     chain_symbol_count += int(missing > 0)
                 preflight = self._watchlist_provider.preflight_scan_feasibility(
-                    len(effective_watchlist),
+                    len(scan_watchlist),
                     chain_symbol_count=chain_symbol_count,
                     ranges_per_symbol=len(ranges),
                     chain_calls=missing_calls,
@@ -1050,7 +977,7 @@ class RecommendationEngine:
                 if not isinstance(preflight, dict):
                     preflight = {
                         "feasible": True,
-                        "watchlist_size": len(effective_watchlist),
+                        "watchlist_size": len(scan_watchlist),
                         "estimated_scan_sec": 0,
                         "discovery_budget_sec": 900,
                         "chain_calls": missing_calls,
@@ -1239,10 +1166,6 @@ class RecommendationEngine:
                             covered_call_failures.append((ticker, str(result["error"])[:200]))
                             continue
 
-                        recovery_call_candidates_by_ticker[ticker] = result.get(
-                            "recovery_calls", result.get("calls", [])
-                        )
-
                         retained = result.get("calls", [])
                         for call in retained:
                             roll_candidates.append(
@@ -1417,13 +1340,6 @@ class RecommendationEngine:
                 ),
                 max_per=2,
             )
-            best_csp_opportunity = next(iter(top_watchlist_csp), None)
-            capital_recovery = _build_capital_recovery_cards(
-                positions,
-                recovery_call_candidates_by_ticker,
-                best_csp_opportunity,
-                available_call_contracts_by_ticker,
-            )
 
             # Single ranked signal pipeline combining CSPs and covered calls.
             signals = _select_top(all_candidates, max_per=2)[:limit]
@@ -1517,49 +1433,7 @@ class RecommendationEngine:
                 "removed_from_hot_path": ["catalyst_warnings", "underlying_quality", "signal_overlay"],
             }
 
-            # Record scan ledger entry (non-blocking)
-            try:
-                top_signals = [
-                    {
-                        "ticker": s.get("ticker"),
-                        "option_type": s.get("option_type"),
-                        "strike": s.get("strike"),
-                        "bid_premium_per_contract": s.get("bid_premium_per_contract"),
-                        "premium_velocity_per_day": s.get("premium_velocity_per_day"),
-                        "quality_tier": s.get("quality_tier"),
-                        "event_tier": s.get("event_tier"),
-                        "annualized_return": s.get("annualized_return"),
-                    }
-                    for s in formatted_signals[:5]
-                ]
-                blocked_summary = [
-                    {
-                        "ticker": b.get("ticker"),
-                        "reason": b.get("reason_text", b.get("reason", "")),
-                        "reason_code": b.get("reason_code", ""),
-                        "option_type": b.get("option_type", ""),
-                    }
-                    for b in blocked_signals[:10]
-                ]
-                entry = ScanLedgerEntry(
-                    scan_type="recommendations",
-                    config_hash=compute_config_hash(self.config or {}),
-                    portfolio_hash=compute_portfolio_hash(portfolio_context),
-                    elapsed_seconds=time.time() - start_time,
-                    total_candidates=len(all_candidates),
-                    passed_count=len(formatted_signals),
-                    blocked_count=len(blocked_signals),
-                    data_sources=extract_data_sources(portfolio_context, formatted_signals),
-                    top_signals=top_signals,
-                    blocked_candidates=blocked_summary,
-                )
-                ScanLedgerRepository(self.db).record(entry)
-            except Exception:
-                logger.debug("Scan ledger write skipped", exc_info=True)
-
-            scanned_count = sum(
-                status in {"scanned", "skipped", "skipped_no_cash"} for status in scan_status_by_ticker.values()
-            )
+            scanned_count = sum(status in COVERED_SCAN_STATUSES for status in scan_status_by_ticker.values())
             return {
                 "success": True,
                 "state": "planning" if planning else None,
@@ -1578,7 +1452,6 @@ class RecommendationEngine:
                     "signals": formatted_csp,
                     "count": len(formatted_csp),
                 },
-                "capital_recovery": capital_recovery,
                 "deployment_plan": deployment,
                 "campaigns": portfolio_context.get("campaigns") or [],
                 "roll_candidates": formatted_rolls,
@@ -1650,17 +1523,6 @@ class RecommendationEngine:
 
         except Exception as e:
             logger.exception(f"Error getting top signals: {e}")
-            try:
-                entry = ScanLedgerEntry(
-                    scan_type="recommendations",
-                    config_hash=compute_config_hash(self.config or {}),
-                    portfolio_hash="unknown",
-                    elapsed_seconds=time.time() - start_time,
-                    error_message=str(e),
-                )
-                ScanLedgerRepository(self.db).record(entry)
-            except Exception:
-                logger.debug("Scan ledger write skipped (scan error)", exc_info=True)
             return {"error": str(e)}
 
 

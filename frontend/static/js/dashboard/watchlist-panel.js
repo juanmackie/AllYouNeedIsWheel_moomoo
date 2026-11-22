@@ -1,6 +1,7 @@
 /**
  * Watchlist panel: merged canonical union (Moomoo group + app + config)
- * with origin labels, add/remove, and scan-feasibility notice.
+ * with origin labels, add/remove, and scan-feasibility notice. The union is
+ * loaded when the disclosure is first opened (see dashboard-init.js).
  */
 import { escapeHtml } from '../utils/formatters.js';
 
@@ -79,5 +80,4 @@ export function initWatchlistPanel() {
         refreshBtn.dataset.bound = 'true';
         refreshBtn.addEventListener('click', loadWatchlist);
     }
-    loadWatchlist();
 }

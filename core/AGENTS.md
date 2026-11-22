@@ -48,7 +48,7 @@
 
 - Scoring/decision changes: run `pytest tests/test_wheel_decision.py tests/test_score_regression.py`.
 - Connection changes: run `pytest tests/test_connection.py tests/test_import_side_effects.py`.
-- Cache/rate-limit changes: run the matching focused tests such as `tests/test_rate_limiter.py` or `tests/test_scan_ledger.py`.
+- Cache/rate-limit changes: run the matching focused tests such as `tests/test_rate_limiter.py`.
 - Before adding or moving a module, update `docs/architecture/capabilities.json`, run `uv run python scripts/architecture.py docs`, then `uv run python scripts/architecture.py check`.
 - Before significant edits: question requirements, delete duplication, then simplify; compatibility needs concrete consumer evidence. Structural readonly (`core/broker_protocol.py`) is non-negotiable. After edits, report changes, verification, assumptions, and risks; note any owning contracts intentionally unchanged.
 

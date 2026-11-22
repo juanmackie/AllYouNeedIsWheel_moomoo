@@ -38,8 +38,11 @@ for (const width of [320, 1440]) {
             await page.locator(`#${id}`).evaluate(el => { el.closest('details').open = true; });
         }
         await expect(page.locator('#outcome-totals')).toContainText('3.36 bp/day', { timeout: 20000 });
-        await expect(page.locator('#growth-track-badge')).toHaveText('NAV RISING');
-        await expect(page.locator('#growth-panel')).toContainText('Deposits and withdrawals are not removed');
+        // No flow-adjusted evidence: performance is unknown, never a profit label or zero.
+        await expect(page.locator('#growth-track-badge')).toHaveText('PERFORMANCE UNKNOWN');
+        await expect(page.locator('#growth-investment')).toHaveText('unknown');
+        await expect(page.locator('#growth-investment-note')).toContainText('Investment growth is unknown');
+        await expect(page.locator('#growth-panel')).toContainText('a deposit can raise it');
         await expect(page.locator('#outcome-panel')).toContainText('not total portfolio return');
         await expect(page.locator('#outcome-panel')).toContainText('not lifetime performance totals');
         await expect(page.getByText('Gross premium / capital (annualized)').first()).toBeVisible();
@@ -51,7 +54,7 @@ for (const width of [320, 1440]) {
             await renderGrowthPanel();
         });
         await expect(page.locator('#growth-track-badge')).toHaveText('HISTORY UNAVAILABLE');
-        await expect(page.locator('#growth-annualized')).toHaveText('—');
-        await expect(page.locator('#growth-eta')).toHaveText('—');
+        await expect(page.locator('#growth-investment')).toHaveText('—');
+        await expect(page.locator('#growth-current-nav')).toHaveText('—');
     });
 }

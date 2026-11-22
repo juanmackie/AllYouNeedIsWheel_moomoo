@@ -487,7 +487,6 @@ class WheelRunner:
             watchlist_origins=result.get("watchlist_origins", {}) or {},
             signals=tuple(result.get("signals", []) or []),
             active_watchlist=dict(active_watchlist),
-            capital_recovery=tuple(result.get("capital_recovery", []) or []),
             watchlist_cash_fit=dict(result.get("watchlist_cash_fit") or {}),
             cash_available_for_csp=result.get("cash_available_for_csp"),
             broker_buying_power=result.get("broker_buying_power"),

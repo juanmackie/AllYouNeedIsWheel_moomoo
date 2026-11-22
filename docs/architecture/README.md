@@ -135,28 +135,28 @@ Pure shared helpers for market time, ticker normalization, numbers, and provider
 
 SQLite schema, migrations, connection pooling, and account-scoped repositories.
 
-- **Owned modules:** `db/__init__.py`, `db/database.py`, `db/schema.py`, `db/sqlite_pool.py`, `db/earnings_repository.py`, `db/fills_repository.py`, `db/iv_repository.py`, `db/option_chain_repository.py`, `db/portfolio_snapshots_repository.py`, `db/trade_events_repository.py`, `db/scan_ledger_repository.py`
+- **Owned modules:** `db/__init__.py`, `db/database.py`, `db/schema.py`, `db/sqlite_pool.py`, `db/earnings_repository.py`, `db/fills_repository.py`, `db/iv_repository.py`, `db/option_chain_repository.py`, `db/portfolio_snapshots_repository.py`, `db/trade_events_repository.py`
 - **Entry points:** `db.database.OptionsDatabase`, `db.schema.migrate_database`, `db.sqlite_pool.pooled_connection`
-- **Focused tests:** `tests/test_database.py`, `tests/test_fills_repository.py`, `tests/test_portfolio_snapshots.py`, `tests/test_scan_ledger.py`
-- **Verify:** `uv run python scripts/ci_pytest.py tests/test_database.py tests/test_fills_repository.py tests/test_portfolio_snapshots.py tests/test_scan_ledger.py -q`
+- **Focused tests:** `tests/test_database.py`, `tests/test_fills_repository.py`, `tests/test_portfolio_snapshots.py`
+- **Verify:** `uv run python scripts/ci_pytest.py tests/test_database.py tests/test_fills_repository.py tests/test_portfolio_snapshots.py -q`
 
 ### `wheel-scan`
 
 Watchlist-union scan, broker evidence gates, contract scoring, capital-return ranking, immutable run snapshots, and copy eligibility.
 
-- **Owned modules:** `core/wheel_runner.py`, `core/run_model.py`, `core/wheel_decision.py`, `core/scoring_factors.py`, `core/sizing.py`, `core/greeks.py`, `core/scan_ledger.py`, `api/services/recommendations.py`, `api/services/recommendation_ranking.py`, `api/services/options_data.py`, `api/services/options_service.py`, `api/routes/run.py`, `core/strategy_evidence.py`
+- **Owned modules:** `core/wheel_runner.py`, `core/run_model.py`, `core/wheel_decision.py`, `core/scoring_factors.py`, `core/sizing.py`, `core/greeks.py`, `api/services/recommendations.py`, `api/services/recommendation_ranking.py`, `api/services/options_data.py`, `api/services/options_service.py`, `api/routes/run.py`, `core/strategy_evidence.py`
 - **Entry points:** `POST /api/run/refresh`, `GET /api/run`, `GET /api/run/copy-check`, `api.services.recommendations.RecommendationEngine`, `core.wheel_runner.WheelRunner`
-- **Focused tests:** `tests/test_recommendations.py`, `tests/test_score_regression.py`, `tests/test_run_model.py`, `tests/test_saved_run_regressions.py`, `tests/test_routes_run.py`, `tests/test_full_watchlist_discovery.py`, `tests/test_options_data.py`, `tests/test_options_service.py`, `tests/test_wheel_decision.py`, `tests/test_wheel_parity.py`, `tests/test_sizing.py`, `tests/test_greeks.py`, `tests/test_scan_ledger.py`, `tests/test_raw_scan_replay.py`, `tests/test_strategy_evidence.py`
-- **Verify:** `uv run python scripts/ci_pytest.py tests/test_recommendations.py tests/test_score_regression.py tests/test_run_model.py tests/test_saved_run_regressions.py tests/test_routes_run.py tests/test_full_watchlist_discovery.py tests/test_options_data.py tests/test_options_service.py tests/test_wheel_decision.py tests/test_wheel_parity.py tests/test_sizing.py tests/test_greeks.py tests/test_scan_ledger.py tests/test_raw_scan_replay.py tests/test_strategy_evidence.py -q`
+- **Focused tests:** `tests/test_recommendations.py`, `tests/test_score_regression.py`, `tests/test_run_model.py`, `tests/test_saved_run_regressions.py`, `tests/test_routes_run.py`, `tests/test_full_watchlist_discovery.py`, `tests/test_options_data.py`, `tests/test_options_service.py`, `tests/test_wheel_decision.py`, `tests/test_wheel_parity.py`, `tests/test_sizing.py`, `tests/test_greeks.py`, `tests/test_raw_scan_replay.py`, `tests/test_strategy_evidence.py`
+- **Verify:** `uv run python scripts/ci_pytest.py tests/test_recommendations.py tests/test_score_regression.py tests/test_run_model.py tests/test_saved_run_regressions.py tests/test_routes_run.py tests/test_full_watchlist_discovery.py tests/test_options_data.py tests/test_options_service.py tests/test_wheel_decision.py tests/test_wheel_parity.py tests/test_sizing.py tests/test_greeks.py tests/test_raw_scan_replay.py tests/test_strategy_evidence.py -q`
 
 ### `portfolio-and-growth`
 
-Portfolio context, holdings basis/campaigns, position monitor, exit playbook, flow-adjusted growth accounting, next-action identity and run-to-run change diffing, and the growth/roll-pressure HTTP surface.
+Portfolio context, holdings basis/campaigns, exit playbook, flow-adjusted growth accounting, next-action identity and run-to-run change diffing, and the growth HTTP surface.
 
-- **Owned modules:** `core/portfolio_snapshot.py`, `core/position_diff.py`, `core/position_scorer.py`, `core/exit_playbook.py`, `core/growth_mode.py`, `core/monte_carlo.py`, `core/action_plan.py`, `api/services/portfolio_service.py`, `api/services/portfolio_context.py`, `api/services/portfolio_scoring.py`, `api/services/roll_diagnostics.py`, `api/routes/portfolio.py`, `api/routes/roll_pressure.py`, `api/routes/alerts.py`, `core/growth_accounting.py`, `core/run_changes.py`
-- **Entry points:** `GET /api/portfolio`, `GET /api/portfolio/history`, `GET /api/portfolio/projection`, `GET /api/alerts`, `GET /api/roll-pressure`
-- **Focused tests:** `tests/test_portfolio_service.py`, `tests/test_portfolio_context.py`, `tests/test_portfolio_snapshots.py`, `tests/test_position_diff.py`, `tests/test_position_scorer.py`, `tests/test_exit_playbook.py`, `tests/test_growth_mode.py`, `tests/test_growth_pace.py`, `tests/test_monte_carlo.py`, `tests/test_action_plan.py`, `tests/test_routes_portfolio.py`, `tests/test_routes_alerts.py`, `tests/test_projection_route.py`, `tests/test_growth_accounting.py`, `tests/test_run_changes.py`
-- **Verify:** `uv run python scripts/ci_pytest.py tests/test_portfolio_service.py tests/test_portfolio_context.py tests/test_portfolio_snapshots.py tests/test_position_diff.py tests/test_position_scorer.py tests/test_exit_playbook.py tests/test_growth_mode.py tests/test_growth_pace.py tests/test_monte_carlo.py tests/test_action_plan.py tests/test_routes_portfolio.py tests/test_routes_alerts.py tests/test_projection_route.py tests/test_growth_accounting.py tests/test_run_changes.py -q`
+- **Owned modules:** `core/portfolio_snapshot.py`, `core/position_diff.py`, `core/position_scorer.py`, `core/exit_playbook.py`, `core/growth_mode.py`, `core/action_plan.py`, `api/services/portfolio_service.py`, `api/services/portfolio_context.py`, `api/services/portfolio_scoring.py`, `api/services/roll_diagnostics.py`, `api/routes/portfolio.py`, `core/growth_accounting.py`, `core/run_changes.py`
+- **Entry points:** `GET /api/portfolio`, `GET /api/portfolio/history`
+- **Focused tests:** `tests/test_portfolio_service.py`, `tests/test_portfolio_context.py`, `tests/test_portfolio_snapshots.py`, `tests/test_position_diff.py`, `tests/test_position_scorer.py`, `tests/test_exit_playbook.py`, `tests/test_growth_mode.py`, `tests/test_growth_pace.py`, `tests/test_action_plan.py`, `tests/test_routes_portfolio.py`, `tests/test_growth_accounting.py`, `tests/test_run_changes.py`
+- **Verify:** `uv run python scripts/ci_pytest.py tests/test_portfolio_service.py tests/test_portfolio_context.py tests/test_portfolio_snapshots.py tests/test_position_diff.py tests/test_position_scorer.py tests/test_exit_playbook.py tests/test_growth_mode.py tests/test_growth_pace.py tests/test_action_plan.py tests/test_routes_portfolio.py tests/test_growth_accounting.py tests/test_run_changes.py -q`
 
 ### `watchlist`
 
@@ -189,19 +189,19 @@ Options HTTP surface, manual close/roll ticket revalidation, and taken-link stat
 
 Query-only broker fill ingestion, reconciled campaign basis, and broker-verified outcome attribution.
 
-- **Owned modules:** `api/services/fills_service.py`, `api/services/outcome_service.py`, `api/services/campaign_service.py`, `api/services/account_pnl_service.py`, `core/outcome_attribution.py`, `core/wheel_campaign.py`, `core/account_pnl.py`
+- **Owned modules:** `api/services/fills_service.py`, `api/services/outcome_service.py`, `api/services/campaign_service.py`, `api/services/account_pnl_service.py`, `core/outcome_attribution.py`, `core/wheel_campaign.py`, `core/account_pnl.py`, `api/services/link_suggestions.py`
 - **Entry points:** `api.services.fills_service.refresh_fill_evidence`, `api.services.outcome_service.OutcomeService`, `core.outcome_attribution`, `GET /api/options/analytics/pnl`
-- **Focused tests:** `tests/test_outcome_attribution.py`, `tests/test_outcome_service.py`, `tests/test_outcome_integration.py`, `tests/test_campaign_service.py`, `tests/test_campaign_fills_service.py`, `tests/test_fills_repository.py`, `tests/test_account_pnl.py`
-- **Verify:** `uv run python scripts/ci_pytest.py tests/test_outcome_attribution.py tests/test_outcome_service.py tests/test_outcome_integration.py tests/test_campaign_service.py tests/test_campaign_fills_service.py tests/test_fills_repository.py tests/test_account_pnl.py -q`
+- **Focused tests:** `tests/test_outcome_attribution.py`, `tests/test_outcome_service.py`, `tests/test_outcome_integration.py`, `tests/test_campaign_service.py`, `tests/test_campaign_fills_service.py`, `tests/test_fills_repository.py`, `tests/test_account_pnl.py`, `tests/test_link_suggestions.py`
+- **Verify:** `uv run python scripts/ci_pytest.py tests/test_outcome_attribution.py tests/test_outcome_service.py tests/test_outcome_integration.py tests/test_campaign_service.py tests/test_campaign_fills_service.py tests/test_fills_repository.py tests/test_account_pnl.py tests/test_link_suggestions.py -q`
 
-### `settings-and-ledger`
+### `settings`
 
-Versioned wheel presets, settings persistence, and the read-only scan ledger API.
+Versioned wheel presets and settings persistence.
 
-- **Owned modules:** `core/presets.py`, `api/routes/settings.py`, `api/routes/ledger.py`
-- **Entry points:** `GET /api/settings`, `POST /api/settings`, `GET /api/ledger/scans`, `GET /api/ledger/scans/stats`
-- **Focused tests:** `tests/test_presets.py`, `tests/test_routes_settings.py`, `tests/test_scan_ledger.py`
-- **Verify:** `uv run python scripts/ci_pytest.py tests/test_presets.py tests/test_routes_settings.py tests/test_scan_ledger.py -q`
+- **Owned modules:** `core/presets.py`, `api/routes/settings.py`
+- **Entry points:** `GET /api/settings`, `POST /api/settings`
+- **Focused tests:** `tests/test_presets.py`, `tests/test_routes_settings.py`
+- **Verify:** `uv run python scripts/ci_pytest.py tests/test_presets.py tests/test_routes_settings.py -q`
 
 ### `source-policy-and-http`
 

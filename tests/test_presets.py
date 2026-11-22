@@ -39,9 +39,27 @@ class TestPresetContract(unittest.TestCase):
 
     def test_exposure_cap_is_25_percent_in_new_immutable_preset_versions(self):
         for preset in WHEEL_PRESETS.values():
-            self.assertEqual(preset.version, 9)
+            self.assertEqual(preset.version, 10)
             self.assertEqual(preset.max_account_exposure_pct_per_underlying, 25.0)
             self.assertEqual(preset.to_screener_profile()["max_account_exposure_pct_per_underlying"], 25.0)
+
+    def test_exit_discipline_is_explicit_in_every_preset_and_reaches_the_scorer(self):
+        from core.position_scorer import exit_thresholds_from_context
+
+        for preset in WHEEL_PRESETS.values():
+            t = exit_thresholds_from_context(preset.to_screener_profile())
+            self.assertEqual(
+                (t.profit_take_pct, t.stop_loss_pct, t.exit_delta, t.deep_itm_pct, t.roll_dte),
+                (
+                    preset.exit_profit_take_pct,
+                    preset.exit_stop_loss_pct,
+                    preset.exit_delta,
+                    preset.exit_deep_itm_pct,
+                    preset.roll_dte,
+                ),
+            )
+            # Stop at 2x the entry credit (captured -100%): the replayed edge lever.
+            self.assertEqual(t.stop_loss_pct, -100.0)
 
     def test_unknown_key_falls_back_to_balanced(self):
         self.assertIs(get_preset("quantum"), get_preset(DEFAULT_PRESET_KEY))

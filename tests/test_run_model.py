@@ -54,10 +54,9 @@ def _make_snapshot(status="ready", coverage_complete=True, quote_age_sec=10, err
     )
 
 
-class TestSnapshotCapitalRecovery(unittest.TestCase):
-    def test_legacy_snapshot_serializes_empty_capital_recovery(self):
+class TestSnapshotCashFields(unittest.TestCase):
+    def test_legacy_snapshot_serializes_empty_cash_fields(self):
         payload = _make_snapshot().to_dict()
-        self.assertEqual(payload["capital_recovery"], [])
         self.assertEqual(payload["watchlist_cash_fit"], {})
         self.assertIsNone(payload["cash_available_for_csp"])
         self.assertIsNone(payload["broker_buying_power"])
@@ -393,7 +392,6 @@ class TestRunnerEventRefreshDoesNotBlockScan(unittest.TestCase):
                     "tickers": [{"symbol": "AAPL", "status": "ok"}],
                 },
                 "preset": {"key": "balanced", "version": 1},
-                "capital_recovery": [],
                 "watchlist_cash_fit": {},
                 "preflight": {},
             }
@@ -833,7 +831,7 @@ class TestActiveWatchlistSnapshot(unittest.TestCase):
             MagicMock(), MagicMock(), {"portfolio_env": "SIMULATE", "account_id": ""}, max_tradeable_age_sec=120
         )
 
-    def _build(self, active_watchlist, tradeable_run=True, capital_recovery=None, watchlist_cash_fit=None):
+    def _build(self, active_watchlist, tradeable_run=True, watchlist_cash_fit=None):
         result = {
             "generated_at": utc_now_iso(),
             "scan_coverage": {"scanned": 2, "total": 2, "complete": True},
@@ -844,7 +842,6 @@ class TestActiveWatchlistSnapshot(unittest.TestCase):
             "signals": [],
             "watchlist_csps": {"signals": []},
             "covered_calls": {"signals": []},
-            "capital_recovery": capital_recovery or [],
             "watchlist_cash_fit": watchlist_cash_fit or {},
             "active_watchlist": active_watchlist,
         }
@@ -874,13 +871,6 @@ class TestActiveWatchlistSnapshot(unittest.TestCase):
         self.assertEqual(payload["active_watchlist"]["group_name"], "My Watchlist")
         self.assertEqual(len(payload["active_watchlist"]["tickers"]), 2)
         self.assertEqual(payload["active_watchlist"]["holdings_checked"], ["AAPL", "NVDA"])
-
-    def test_capital_recovery_survives_snapshot_build_and_serialization(self):
-        recovery = [{"ticker": "AAPL", "basis_per_share": 100.0}]
-        snapshot = self._build(self._active_watchlist(), capital_recovery=recovery)
-
-        self.assertEqual(snapshot.capital_recovery, tuple(recovery))
-        self.assertEqual(snapshot.to_dict()["capital_recovery"], recovery)
 
     def test_watchlist_cash_fit_survives_snapshot_build_and_serialization(self):
         cash_fit = {"unaffordable_count": 4, "total_count": 20, "max_affordable_strike": 83.0}
@@ -934,7 +924,7 @@ class TestRunnerPublishesOneCaptureWithEvidence(unittest.TestCase):
             "quote_fetched_at": {"AAPL": "2026-01-01T00:00:05+00:00"},
             "watchlist_origins": {"AAPL": {"origin": "watchlist"}},
             "active_watchlist": {"tickers": [{"symbol": "AAPL", "status": "ok"}], "group_status": "ok"},
-            "preset": {"key": "balanced", "version": 9},
+            "preset": {"key": "balanced", "version": 10},
             "deployment_plan": {"lines": []},
         }
         service.recommendation_engine = engine
@@ -956,10 +946,10 @@ class TestRunnerPublishesOneCaptureWithEvidence(unittest.TestCase):
         evidence = snapshot.evidence
         self.assertEqual(evidence["account_observation"]["run_id"], snapshot.run.run_id)
         self.assertEqual(evidence["account_observation"]["source"], "moomoo_opend")
-        self.assertEqual(evidence["policy"]["preset"], "balanced@v9")
+        self.assertEqual(evidence["policy"]["preset"], "balanced@v10")
         self.assertEqual(evidence["scan_coverage"], {"scanned": 1, "total": 1, "complete": True})
         self.assertEqual(db.save_run_publication.call_args.kwargs["portfolio_snapshot"]["run_id"], snapshot.run.run_id)
-        self.assertEqual(snapshot.to_dict()["evidence"]["policy"]["preset"], "balanced@v9")
+        self.assertEqual(snapshot.to_dict()["evidence"]["policy"]["preset"], "balanced@v10")
 
 
 if __name__ == "__main__":

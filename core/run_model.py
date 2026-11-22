@@ -458,7 +458,6 @@ class WheelRunSnapshot:
     # archived config/app additions. Default {} keeps old snapshots loadable.
     active_watchlist: dict = field(default_factory=dict)
     # Read-only portfolio recovery scenarios; default keeps pre-field snapshots loadable.
-    capital_recovery: tuple[dict, ...] = ()
     # Per-watchlist cash-fit summary; default keeps pre-field snapshots loadable.
     watchlist_cash_fit: dict = field(default_factory=dict)
     # Authoritative net cash available for new CSP collateral in this run.
@@ -525,7 +524,6 @@ class WheelRunSnapshot:
             "watchlist_origins": self.watchlist_origins,
             "signals": list(self.signals),
             "active_watchlist": dict(self.active_watchlist or {}),
-            "capital_recovery": list(self.capital_recovery),
             "watchlist_cash_fit": dict(self.watchlist_cash_fit or {}),
             "cash_available_for_csp": self.cash_available_for_csp,
             "broker_buying_power": self.broker_buying_power,

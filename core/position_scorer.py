@@ -135,19 +135,9 @@ def score_existing_position(
         decision,
         entry_credit_per_contract=entry_credit,
         earnings_info=earnings_info or {},
-        rotation_comparison=position_data.get("rotation_comparison"),
         roll_target=position_data.get("roll_target"),
         delta=raw_delta if delta_available else None,
-        thresholds=ExitThresholds(
-            profit_take_pct=float(portfolio_context.get("exit_profit_take_pct", 50.0) or 50.0),
-            roll_dte=int(portfolio_context.get("roll_dte", portfolio_context.get("exit_roll_dte", 21)) or 21),
-            exit_delta=float(portfolio_context.get("exit_delta", 0.65) or 0.65),
-            deep_itm_pct=float(portfolio_context.get("exit_deep_itm_pct", 15.0) or 15.0),
-            stop_loss_pct=float(portfolio_context.get("exit_stop_loss_pct", -100.0) or -100.0),
-            repair_defend_delta=float(portfolio_context.get("repair_defend_delta", 0.40) or 0.40),
-            repair_defend_dte=int(portfolio_context.get("repair_defend_dte", 3) or 3),
-            repair_defend_otm_pct=float(portfolio_context.get("repair_defend_otm_pct", 2.0) or 2.0),
-        ),
+        thresholds=exit_thresholds_from_context(portfolio_context),
         assignment_pnl=assignment_pnl,
         assignment_strike=strike,
         covered_call_intent=intent,
@@ -190,11 +180,28 @@ def score_existing_position(
     return decision
 
 
+def exit_thresholds_from_context(portfolio_context: dict) -> ExitThresholds:
+    """Exit thresholds from the active preset's screener profile (merged into the context).
+
+    Absent keys fall back to the playbook defaults, which equal the preset values.
+    """
+    ctx = portfolio_context or {}
+    return ExitThresholds(
+        profit_take_pct=float(ctx.get("exit_profit_take_pct", 50.0) or 50.0),
+        roll_dte=int(ctx.get("roll_dte", ctx.get("exit_roll_dte", 21)) or 21),
+        exit_delta=float(ctx.get("exit_delta", 0.65) or 0.65),
+        deep_itm_pct=float(ctx.get("exit_deep_itm_pct", 15.0) or 15.0),
+        stop_loss_pct=float(ctx.get("exit_stop_loss_pct", -100.0) or -100.0),
+        repair_defend_delta=float(ctx.get("repair_defend_delta", 0.40) or 0.40),
+        repair_defend_dte=int(ctx.get("repair_defend_dte", 3) or 3),
+        repair_defend_otm_pct=float(ctx.get("repair_defend_otm_pct", 2.0) or 2.0),
+    )
+
+
 def _evaluate_position_exit(
     decision: WheelDecision,
     entry_credit_per_contract: float,
     earnings_info: dict,
-    rotation_comparison: dict | None = None,
     roll_target: dict | None = None,
     thresholds: ExitThresholds | None = None,
     delta: float | None = None,
@@ -243,7 +250,6 @@ def _evaluate_position_exit(
         days_to_earnings=days_to_earnings,
         days_to_ex_dividend=days_to_ex_dividend,
         thresholds=thresholds,
-        rotation_comparison=rotation_comparison,
         roll_target=roll_target,
         assignment_pnl=assignment_pnl,
         assignment_strike=assignment_strike,

@@ -58,38 +58,6 @@ class TestPortfolioRoutes(unittest.TestCase):
 
     @patch("api.routes.utils.probe_opend_status")
     @patch("api.routes.portfolio.get_portfolio_service")
-    def test_get_positions_opend_unavailable(self, mock_get_ps, mock_probe):
-        mock_probe.return_value = {"status": "unavailable", "message": "Not connected"}
-        response = self.client.get("/api/portfolio/positions")
-        self.assertEqual(response.status_code, 503)
-        data = json.loads(response.data)
-        self.assertFalse(data["success"])
-        self.assertIn("error_code", data)
-        self.assertEqual(data["error_code"], "opend_unavailable")
-
-    @patch("api.routes.utils.probe_opend_status")
-    @patch("api.routes.portfolio.get_portfolio_service")
-    def test_get_positions_success(self, mock_get_ps, mock_probe):
-        mock_probe.return_value = {"status": "connected"}
-        mock_ps = self._mock_connection_available()
-        mock_ps.get_positions.return_value = []
-        mock_get_ps.return_value = mock_ps
-        response = self.client.get("/api/portfolio/positions")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers.get("X-Source-Policy"), "broker_only")
-        self.assertEqual(response.headers.get("X-Source-Truth"), "opend")
-
-    @patch("api.routes.utils.probe_opend_status")
-    @patch("api.routes.portfolio.get_portfolio_service")
-    def test_get_positions_invalid_type(self, mock_get_ps, mock_probe):
-        mock_probe.return_value = {"status": "connected"}
-        response = self.client.get("/api/portfolio/positions?type=INVALID")
-        self.assertEqual(response.status_code, 400)
-        data = json.loads(response.data)
-        self.assertIn("error", data)
-
-    @patch("api.routes.utils.probe_opend_status")
-    @patch("api.routes.portfolio.get_portfolio_service")
     def test_get_weekly_income_success(self, mock_get_ps, mock_probe):
         mock_probe.return_value = {"status": "connected"}
         mock_ps = self._mock_connection_available()
@@ -120,38 +88,6 @@ class TestPortfolioRoutes(unittest.TestCase):
         mock_get_ps.return_value = mock_ps
         response = self.client.get("/api/portfolio/weekly-income")
         self.assertEqual(response.status_code, 500)
-
-
-class TestRollPressureRoutes(unittest.TestCase):
-    """Roll-pressure route tests (extracted module, F008)."""
-
-    def setUp(self):
-        from api import create_app
-
-        self.app = create_app()
-        self.client = self.app.test_client()
-        self.app.config["TESTING"] = True
-
-    def test_roll_pressure_opend_unavailable(self):
-        with patch("api.routes.utils.probe_opend_status", return_value={"status": "unavailable"}):
-            response = self.client.get("/api/portfolio/roll-pressure")
-            self.assertEqual(response.status_code, 503)
-
-
-class TestAlertsRoutes(unittest.TestCase):
-    """Alerts route tests (extracted module, F008)."""
-
-    def setUp(self):
-        from api import create_app
-
-        self.app = create_app()
-        self.client = self.app.test_client()
-        self.app.config["TESTING"] = True
-
-    def test_alerts_opend_unavailable(self):
-        with patch("api.routes.utils.probe_opend_status", return_value={"status": "unavailable"}):
-            response = self.client.get("/api/portfolio/alerts")
-            self.assertEqual(response.status_code, 503)
 
 
 class TestPortfolioHistoryRoute(unittest.TestCase):

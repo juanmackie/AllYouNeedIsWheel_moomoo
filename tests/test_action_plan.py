@@ -111,3 +111,44 @@ def test_covered_call_action_carries_basis_source_from_call_or_wheel_decision():
 
     actions = build_next_actions(campaigns=campaigns, cc_decisions=[direct])
     assert next(a for a in actions if a["underlying"] == "AAA")["basis_source"] is None
+
+
+def test_held_leg_carries_position_facts_without_changing_its_revision():
+    row = {
+        "ticker": "AAA",
+        "option_type": "PUT",
+        "strike": 10,
+        "expiration": "20261016",
+        "dte": 20,
+        "quantity": 2,
+        "avg_cost": 1.5,
+        "otm_pct": 7.0,
+        "roll_pressure": 12.0,
+        "exit_verdict": "HOLD",
+        "wheel_decision": {"mid_price": 0.4, "delta": -0.18, "days_to_earnings": 9},
+    }
+    action = build_next_actions(roll_decisions=[row])[0]
+
+    assert action["position"] == {
+        "quantity": 2,
+        "entry_credit": 1.5,
+        "mark": 0.4,
+        "delta": 0.18,
+        "dte": 20,
+        "otm_pct": 7.0,
+        "roll_pressure": 12.0,
+        "days_to_earnings": 9,
+    }
+
+    # A mark move is display-only: it must not read as a changed decision.
+    moved = dict(row, wheel_decision={"mid_price": 0.9, "delta": -0.3, "days_to_earnings": 8})
+    assert build_next_actions(roll_decisions=[moved])[0]["revision"] == action["revision"]
+
+
+def test_unknown_entry_credit_and_mark_stay_unknown_not_zero():
+    row = {"ticker": "AAA", "option_type": "PUT", "strike": 10, "expiration": "20261016", "exit_verdict": "HOLD"}
+    position = build_next_actions(roll_decisions=[row])[0]["position"]
+
+    assert position["entry_credit"] is None
+    assert position["mark"] is None
+    assert position["delta"] is None

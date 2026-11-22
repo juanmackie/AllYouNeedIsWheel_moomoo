@@ -257,8 +257,8 @@ class TestPresetParity(unittest.TestCase):
     def test_balanced_default_and_versions(self):
         preset = get_preset(None)
         self.assertEqual(preset.key, "balanced")
-        # Version 9 includes liquidity, cash-plan, repair, and exit thresholds.
-        self.assertEqual(preset.version, 9)
+        # Version 10 adds the explicit exit thresholds to liquidity, cash-plan and repair policy.
+        self.assertEqual(preset.version, 10)
         self.assertTrue(preset.to_screener_profile()["require_cash_fit"])
 
 

@@ -9,7 +9,7 @@
 ## Ownership
 
 - `base.html` owns the masthead, theme-toggle hook (`data-theme`), navigation shell, and global markup.
-- `dashboard.html` owns the dashboard page structure: numbered, bordered areas keep scan state first, followed by next actions, the visible shortlist, account and income, and live positions; growth, outcomes, watchlist controls, and supplementary options data are separate native disclosures collapsed by default; scan provenance remains visible at the page end. The compact section navigation groups primary review links separately from exploration links. Preserve all partial IDs and class names.
+- `dashboard.html` owns the dashboard page structure: numbered, bordered areas keep scan state first, followed by next actions (which carry the open-position facts), the visible shortlist, and account and income; growth, outcomes, and watchlist controls are separate native disclosures collapsed by default and fetched on first open; scan provenance remains visible at the page end. The compact section navigation groups primary review links separately from exploration links. Preserve all partial IDs and class names.
 - `partials/common/` owns shared tables and footer-level common UI.
 - `partials/components/` owns reusable modal/component fragments.
 - `partials/dashboard/` owns dashboard-specific panels and tables.
@@ -30,7 +30,7 @@
 - `partials/dashboard/run_strip.html` keeps `#run-warning-banner` directly below the operational strip, outside collapsible details. Its title, reason, and recovery action use stable `run-warning-*` IDs and an atomic alert role. Visible alerts require the existing `.show` shim; `.d-none` hides recovered warnings.
 - `#run-preset` identifies the current selection; `#run-snapshot-preset` identifies the retained published strategy. Both remain visible during refresh.
 - Signal cards use `<details>` to collapse `.recommendation-details` (metrics detail rows); hero/reward/warnings/source remain visible. Preserve `.recommendation-card`, `.copy-ticket-btn`, `.signal-data-source`, `.missing-risk-badge`, `.d-none` visibility contracts.
-- Financial labels distinguish gross bid premium yield (not expected profit), realized option-leg outcomes (not full portfolio return), and unadjusted NAV growth/projections (deposits and withdrawals are not removed). Data confidence is not a win probability. Outcome efficiency is a rate in basis points/day, never $/day.
+- Financial labels distinguish gross bid premium yield (not expected profit), realized option-leg outcomes (not full portfolio return), and unadjusted NAV growth (deposits and withdrawals are not removed). Data confidence is not a win probability. Outcome efficiency is a rate in basis points/day, never $/day.
 - Positive gross yield is neutral, never green. CSP cards show `.csp-downside`: the per-contract result at a 20% lower stock price, net of the bid credit, plus breakeven; it is hidden when unknown, never $0. The Outcomes headline is "Option-leg net (realized)", with `.outcome-scope-note` pointing to Account P&L.
 - Keep script/style dependencies consistent with `base.html`.
 - Do not alter class names that frontend tests (`tests/frontend/`) depend on (e.g. `.recommendation-card`, `.ticker-badge`, `.table-responsive`).

@@ -156,7 +156,6 @@ def score_position(pos, conn, portfolio_context, iv_earnings_service, fresh_cand
         pos, underlying, _normalized_option_type(option_type), fresh_candidates
     )
     roll_target = None
-    rotation_comparison = None
     if roll_candidate:
         roll_target = {
             key: roll_candidate.get(key)
@@ -166,31 +165,12 @@ def score_position(pos, conn, portfolio_context, iv_earnings_service, fresh_cand
         roll_target["quote_fetched_at_utc"] = roll_candidate.get("quote_fetched_at_utc") or (
             roll_candidate.get("wheel_decision") or {}
         ).get("quote_fetched_at_utc")
-        held_capital = current_price * 100 if option_type in {"CALL", "C"} else strike * 100
-        fresh_capital = (
-            safe_float(roll_candidate.get("stock_price")) * 100
-            if option_type in {"CALL", "C"}
-            else safe_float(roll_candidate.get("cash_required"), safe_float(roll_candidate.get("strike")) * 100)
-        )
-        rotation_comparison = {
-            "held_mark": mid_price,
-            "held_capital": held_capital,
-            "held_dte": dte,
-            "close_ask": ask,
-            "close_fee": pos.get("expected_fee_per_contract"),
-            "fresh_bid": safe_float(roll_candidate.get("bid")),
-            "fresh_capital": fresh_capital,
-            "fresh_dte": safe_float(roll_candidate.get("dte")),
-            "open_fee": roll_candidate.get("expected_fee_per_contract"),
-            "target": roll_target,
-        }
 
     delta = safe_float(pos.get("delta"), None)
     stock = (portfolio_context.get("positions") or {}).get(underlying) or {}
     pos_data = {
         "option_type": option_type,
         "roll_target": roll_target,
-        "rotation_comparison": rotation_comparison,
         "strike": strike,
         "expiration": expiration,
         "dte": dte,

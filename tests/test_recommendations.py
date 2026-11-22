@@ -24,88 +24,6 @@ from core.ticker_utils import format_symbol
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-class TestCapitalRecoveryCards(unittest.TestCase):
-    def test_selects_best_calls_by_capital_velocity_and_discloses_conservative_basis(self):
-        from api.services import recommendations
-
-        _build_capital_recovery_cards = getattr(recommendations, "_build_capital_recovery_cards")
-        positions = {"AAPL": {"position": 200, "avg_cost": 100.0}}
-        calls = {
-            "AAPL": [
-                {
-                    "strike": 105.0,
-                    "expiration": "20261218",
-                    "capital_velocity_per_day": 0.0005,
-                    "if_called_pnl_vs_basis": 700.0,
-                    "hard_blockers": [],
-                    "blocked_reason_codes": [],
-                },
-                {
-                    "strike": 110.0,
-                    "expiration": "20261218",
-                    "capital_velocity_per_day": 0.0007,
-                    "if_called_pnl_vs_basis": 1700.0,
-                    "hard_blockers": [],
-                    "blocked_reason_codes": [],
-                },
-                {
-                    "strike": 95.0,
-                    "expiration": "20261218",
-                    "capital_velocity_per_day": 0.0008,
-                    "if_called_pnl_vs_basis": -300.0,
-                    "hard_blockers": ["Below Moomoo basis"],
-                    "blocked_reason_codes": ["below_cost_basis"],
-                },
-            ]
-        }
-        best_csp = {
-            "ticker": "AMD",
-            "strike": 80.0,
-            "expiration": "20261218",
-            "capital_velocity_per_day": 0.001,
-        }
-
-        cards = _build_capital_recovery_cards(positions, calls, best_csp)
-
-        self.assertEqual(len(cards), 1)
-        card = cards[0]
-        self.assertEqual(card["best_call_at_or_above_basis"]["strike"], 110.0)
-        self.assertEqual(card["best_call_below_basis"]["strike"], 95.0)
-        self.assertEqual(card["best_call_below_basis"]["loss_if_called"], 300.0)
-        self.assertEqual(card["basis_per_share"], 100.0)
-        self.assertEqual(card["basis_source"], "moomoo_avg_cost")
-        self.assertIn("historical option credits excluded", card["basis_notice"].lower())
-        self.assertEqual(card["best_csp_opportunity"]["ticker"], "AMD")
-        self.assertEqual(card["opportunity_return_per_day_pct"], 0.1)
-
-    def test_no_basis_or_call_capacity_is_presented_without_inventing_calls(self):
-        from api.services import recommendations
-
-        _build_capital_recovery_cards = getattr(recommendations, "_build_capital_recovery_cards")
-        cards = _build_capital_recovery_cards({"XYZ": {"position": 50, "avg_cost": 0}}, {}, None)
-
-        self.assertEqual(cards[0]["available_contracts"], 0)
-        self.assertIsNone(cards[0]["basis_per_share"])
-        self.assertIsNone(cards[0]["best_call_at_or_above_basis"])
-        self.assertIsNone(cards[0]["best_call_below_basis"])
-        self.assertIsNone(cards[0]["best_csp_opportunity"])
-
-    def test_short_option_positions_are_excluded_from_stock_recovery_cards(self):
-        from api.services.recommendations import _build_capital_recovery_cards
-
-        option_position = {
-            "US.AAA261016C170000": {
-                "position": -1,
-                "security_type": "OPT",
-                "option_type": "CALL",
-                "strike": 170.0,
-                "avg_cost": 1.25,
-            }
-        }
-
-        self.assertEqual(_build_capital_recovery_cards(option_position, {}, None), [])
-
-
 class TestRecommendationEngine(unittest.TestCase):
     """Test RecommendationEngine with fully mocked context."""
 
@@ -679,7 +597,7 @@ class TestRecommendationEngine(unittest.TestCase):
             {"unaffordable_count": 3, "total_count": 3, "max_affordable_strike": 0.0},
         )
 
-    def test_scan_budget_counts_all_names_regardless_of_cash(self):
+    def test_scan_budget_excludes_unaffordable_names_that_stay_covered(self):
         from api.services.watchlist_manager import WatchlistManager
 
         tickers = [f"TICK{i}" for i in range(69)]
@@ -700,11 +618,15 @@ class TestRecommendationEngine(unittest.TestCase):
         ):
             result = engine.get_top_recommendations()
 
+        # The 60 names with no strike that fits $8,300 skip discovery but still
+        # count as covered; only the 9 affordable names spend chain calls.
         self.assertEqual(result["scan_coverage"], {"scanned": 69, "total": 69, "complete": True})
-        self.assertEqual([call.args[0] for call in fetch_csp.call_args_list], tickers)
-        self.assertEqual(result["preflight"]["chain_calls"], 138)
-        self.assertEqual(result["preflight"]["watchlist_size"], 69)
+        self.assertEqual([call.args[0] for call in fetch_csp.call_args_list], tickers[:9])
+        self.assertEqual(result["preflight"]["chain_calls"], 18)
+        self.assertEqual(result["preflight"]["watchlist_size"], 9)
         self.assertEqual(result["watchlist_cash_fit"]["unaffordable_count"], 60)
+        skipped = [t["symbol"] for t in result["active_watchlist"]["tickers"] if t["status"] == "skipped_unaffordable"]
+        self.assertEqual(skipped, tickers[9:])
         self.mock_conn.get_price_snapshot.assert_called_once_with(tickers)
         self.mock_options_data._process_ticker_for_otm.assert_called_once()
         self.assertEqual(set(result["quote_fetched_at"]), set(tickers))
@@ -1018,54 +940,6 @@ class TestRecommendationEngine(unittest.TestCase):
                 for d in deployment
             )
         )
-
-    def test_capital_recovery_best_csp_prefers_actionable_over_higher_velocity_research_only(self):
-        """The recovery card's best CSP follows the (research_only, rank_key) partition."""
-        self.mock_watchlist_manager.get_effective_watchlist.return_value = ["GATE", "ACT"]
-        self.mock_portfolio_context["cash_available_for_csp"] = 200000.0
-        engine = self._import_engine()
-
-        def csp(ticker, velocity, research_only):
-            return {
-                "ticker": ticker,
-                "stock_price": 50.0,
-                "option_type": "PUT",
-                "strike": 50.0,
-                "expiration": "20240315",
-                "dte": 20,
-                "mid_price": 1.15,
-                "premium_per_contract": 115.0,
-                "bid": 1.10,
-                "ask": 1.20,
-                "otm_pct": 5.0,
-                "delta": -0.20,
-                "implied_volatility": 0.30,
-                "open_interest": 500,
-                "volume": 100,
-                "quality_tier": "qualified",
-                "capital_velocity_per_day": velocity,
-                "cash_required": 5000.0,
-                "recommended_contracts": 0 if research_only else 1,
-                "max_contracts": 0 if research_only else 1,
-                "profile_type": "monthly",
-                "research_only": research_only,
-                "copy_eligible": not research_only,
-                "risk_gate": "earnings_unknown" if research_only else None,
-                "warnings": [],
-            }
-
-        # GATE has the higher capital velocity but is research-only (sorts last).
-        gated = csp("GATE", 0.0030, research_only=True)
-        actionable = csp("ACT", 0.0010, research_only=False)
-
-        with (
-            patch.object(engine, "_fetch_watchlist_ticker_csp", side_effect=[[gated], [actionable]]),
-            patch("api.services.recommendations.is_market_open", return_value=True),
-        ):
-            result = engine.get_top_recommendations(limit=5)
-
-        card = next(card for card in result["capital_recovery"] if card["ticker"] == "AAPL")
-        self.assertEqual(card["best_csp_opportunity"]["ticker"], "ACT")
 
     def test_get_top_recommendations_keeps_post_rank_enrichment_off_hot_path(self):
         self.mock_watchlist_manager.get_effective_watchlist.return_value = ["AAPL"]
@@ -1636,7 +1510,7 @@ class TestRecommendationEngineSignals(unittest.TestCase):
         self.assertTrue(any(r.get("strike") == 90.0 for r in rich_result))
 
         # The cache must hold RAW evidence, not scored candidates.
-        cached = engine._yfinance_cache.get(("AAPL",))
+        cached = engine._evidence_cache.get(("AAPL",))
         self.assertIsNotNone(cached)
         payload = cached["data"]
         self.assertIn("chains", payload)
@@ -1728,14 +1602,14 @@ class TestRecommendationEngineSignals(unittest.TestCase):
             engine.set_active_preset("balanced")  # csp_target_delta 0.30
             before = engine._fetch_watchlist_csp_moomoo("AAPL", context)
             self.assertEqual(before[0]["recommended_contracts"], 1)
-            cached = engine._yfinance_cache.get(("AAPL",))
+            cached = engine._evidence_cache.get(("AAPL",))
             self.assertIsNotNone(cached)
             self.assertIn("chains", cached["data"])
 
             engine.set_active_preset("aggressive")  # csp_target_delta 0.35
             after = engine._fetch_watchlist_csp_moomoo("AAPL", context)
             self.assertEqual(after[0]["recommended_contracts"], 3)
-            self.assertEqual(engine._yfinance_cache.get(("AAPL",))["data"], cached["data"])
+            self.assertEqual(engine._evidence_cache.get(("AAPL",))["data"], cached["data"])
 
         self.assertNotEqual(before[0]["recommended_contracts"], after[0]["recommended_contracts"])
 
@@ -2252,16 +2126,12 @@ class TestRecommendationEngineCashFields(unittest.TestCase):
         self.mock_watchlist_manager.get_effective_watchlist.return_value = ["AAPL"]
 
         engine = self._import_engine()
-        with patch("db.scan_ledger_repository.ScanLedgerRepository.record") as record_ledger:
-            result = engine.get_top_recommendations(limit=3)
+        result = engine.get_top_recommendations(limit=3)
 
         self.assertIn("error", result)
         self.assertIn("positions busy", result["error"])
         self.assertNotIn("signals", result)
         self.mock_conn.get_option_contracts.assert_not_called()
-        # The failed scan is recorded once in the diagnostics ledger, like a connection failure.
-        record_ledger.assert_called_once()
-        self.assertIn("positions busy", record_ledger.call_args.args[0].error_message)
 
 
 class TestRecommendationEngineSignalFields(unittest.TestCase):

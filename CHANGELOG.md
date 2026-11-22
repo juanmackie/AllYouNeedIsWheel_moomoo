@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased — Smaller desk, faster scan, explicit exit discipline
+
+Deleted (no consumer, or proven not to inform a trade; recover from git history):
+the Monte Carlo NAV projection (`/api/portfolio/projection`, `core/monte_carlo.py`
+and the fan chart); Section 09 "Options table" and its routes (`/api/options/otm`,
+`/expirations`, `/stock-price`, `/screening-config`, `/watchlist-tickers`,
+`/cash-status`); the live position re-scoring route `/api/portfolio/roll-pressure`,
+the ghost `/api/portfolio/alerts` and `/api/portfolio/positions` fetches, the
+scan-ledger route/table writers (`/api/ledger/*`, `core/scan_ledger.py`; the SQLite
+table stays and is still purged by retention), `/api/options/analytics/leakage`,
+four unused earnings routes, the superseded `capital_recovery` snapshot section
+(saved snapshots still load), dead cash-panel and positions-table browser code, the
+unreachable `ROTATE` verdict, `estimate_target_gap`, and always-empty
+`growth_mode` config reads.
+
+Changed:
+- Open short options now appear once, as Next Actions cards carrying credit versus
+  mark, delta, DTE and earnings from the published run, instead of a second table
+  that re-scored positions against OpenD on every page load. CLOSE, then ROLL and
+  TAKE_PROFIT, are visually dominant.
+- Collapsed panels (Growth, Outcomes, Watchlist) load only when first opened and
+  refresh on publish only while open.
+- Presets are v10: the exit thresholds (profit take 50%, loss stop at 2x credit,
+  |delta| 0.65, deep ITM 15%) are explicit per preset instead of hidden defaults.
+  Values are unchanged.
+- Cold-scan pacing: a burst rule equal to the OpenD chain quota (10 per 30 s) no
+  longer adds a 5 s cooldown on top of the sliding window. With calls near 3 s the
+  simulated 67-symbol discovery drops from ~228 s to ~204 s; the quota is unchanged.
+- Chain discovery is skipped, with a named status that still counts as covered, for
+  non-held leveraged/inverse ETFs and non-held symbols with no affordable strike at
+  positive free CSP cash. At zero cash every symbol is still scanned as a
+  research-only plan. This removes the research-only rows those symbols used to show.
+
+Added: a "confirm trade link" prompt above Next Actions for recent short fills that
+match a published pick (`GET /api/run/link-suggestions`; the owner confirms each);
+a post-assignment share-stop study in the wheel replay (simulated, not an app
+rule); `scripts/scheduled_jobs.ps1` for read-only Windows Task Scheduler refresh
+and weekly replay runs.
+
 ## Unreleased — Truthful growth measures, one capture per run, decisions first
 
 The 5x indicator no longer mistakes a deposit for performance. `GET

@@ -92,7 +92,9 @@ def scan(tmp_path, monkeypatch):
     connection._ensure_connection.return_value = conn
     portfolio = {
         "positions": {},
-        "cash_available_for_csp": 1000,
+        # Zero free cash keeps every symbol in discovery as a research-only plan;
+        # positive cash lets the unaffordable-symbol prefilter skip discovery.
+        "cash_available_for_csp": 0,
         "account_value": 100000,
         "underlying_capital_exposure": {},
         "short_calls": {},
@@ -134,7 +136,7 @@ def test_69_symbols_cold_warm_restart_and_review_only(scan):
         assert conn.quote_ctx.get_option_chain.call_count == 69
         # Empty memory after a process restart still reads today's SQLite directory.
         conn._quote_cache = OptionChainCache()
-        engine._yfinance_cache.clear()
+        engine._evidence_cache.clear()
         restarted = engine.get_top_recommendations()
         assert restarted["scan_coverage"]["complete"]
         assert restarted["preflight"]["chain_calls"] == 0
@@ -195,12 +197,16 @@ def test_quotes_batch_at_400_and_force_refresh_reuses_directory(scan):
 
 def test_fitting_candidates_precede_review_only_but_keep_rank_key(scan):
     engine, conn, db, portfolio, tickers = scan
+    # The 9 $50 names fit $5,000 of cash; the 60 $150 names do not, but a held
+    # symbol is never skipped, so its unaffordable put still shows as research-only.
     portfolio["cash_available_for_csp"] = 5000
+    portfolio["positions"] = {"TICK20": {"security_type": "STK", "position": 100}}
     result = engine.get_top_recommendations()
     picks = result["watchlist_csps"]["signals"]
     flags = [bool(pick["research_only"]) for pick in picks]
     assert flags == sorted(flags)
     assert False in flags and True in flags
+    assert {pick["ticker"] for pick in picks if pick["research_only"]} == {"TICK20"}
     for market_open in (False, True):
         with patch("core.wheel_runner.is_market_open", return_value=market_open):
             snapshot = WheelRunner(db, MagicMock(), {})._build_snapshot("SIMULATE", "test", "", result, portfolio, [])
@@ -215,6 +221,37 @@ def test_fitting_candidates_precede_review_only_but_keep_rank_key(scan):
                 if not pick.get("research_only")
             )
     assert all(pick["chain_source"] == "broker" and pick["price_source"] == "broker" for pick in picks)
+
+
+def test_unaffordable_and_leveraged_symbols_skip_discovery_but_stay_covered(scan):
+    engine, conn, db, portfolio, tickers = scan
+    portfolio["cash_available_for_csp"] = 5000
+    portfolio["positions"] = {"TICK20": {"security_type": "STK", "position": 100}}
+    engine.config["leveraged_etf_tickers"] = ["TICK1", "TICK20"]  # TICK20 is held: still discovered
+    with patch("api.services.recommendations.is_market_open", return_value=False):
+        result = engine.get_top_recommendations()
+
+    status = {row["symbol"]: row["status"] for row in result["active_watchlist"]["tickers"]}
+    # 9 affordable ($50) names minus the leveraged TICK1 are discovered, plus the held TICK20.
+    discovered = {f"TICK{i}" for i in range(9)} - {"TICK1"} | {"TICK20"}
+    assert conn.quote_ctx.get_option_chain.call_count == len(discovered)
+    assert {t for t, s in status.items() if s == "scanned"} == discovered
+    assert status["TICK1"] == "skipped_leveraged_etf"
+    assert status["TICK30"] == "skipped_unaffordable"
+    # Honest skips count toward coverage: the union is complete, not silently shrunk.
+    assert result["scan_coverage"] == {"scanned": 69, "total": 69, "complete": True}
+    assert result["preflight"]["watchlist_size"] == len(discovered)
+    reasons = {(row["ticker"], row["reason_code"]) for row in result["blocked_signals"]}
+    assert ("TICK1", "leveraged_etf") in reasons
+    assert ("TICK30", "no_cash_fit") in reasons
+
+
+def test_zero_cash_still_discovers_every_symbol_for_the_research_plan(scan):
+    engine, conn, db, portfolio, tickers = scan
+    portfolio["cash_available_for_csp"] = 0
+    result = engine.get_top_recommendations()
+    assert conn.quote_ctx.get_option_chain.call_count == 69
+    assert all(row["status"] == "scanned" for row in result["active_watchlist"]["tickers"])
 
 
 def _fail_chain(conn, failing_code, *, times):

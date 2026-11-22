@@ -108,7 +108,7 @@ test('mobile and desktop layouts keep all disclosure content inside the viewport
     }
 });
 
-test('dashboard panels receive successful API responses, including the opened market-data panel', async ({ page }) => {
+test('dashboard loads the visible desk first and each collapsed panel only when opened', async ({ page }) => {
     await server.publish('complete_closed');
     const responses = new Map();
     page.on('response', (response) => {
@@ -119,36 +119,48 @@ test('dashboard panels receive successful API responses, including the opened ma
         }
     });
     await page.goto('/');
-    await page.locator('#market-data-section > summary').click();
-    await page.locator('#load-options-scanner').click();
 
-    const expected = [
+    const visibleDesk = [
         'GET /api/settings',
         'GET /api/run',
         'GET /api/system/opend-status',
         'GET /api/portfolio',
+        'GET /api/portfolio/weekly-income',
+        'GET /api/options/analytics/pnl',
+        'GET /api/earnings/status',
+    ];
+    await expect.poll(() => visibleDesk.every((key) => responses.has(key)), { timeout: 20000 }).toBe(true);
+    for (const key of visibleDesk) expect(responses.get(key), key).toBe(200);
+    await expect(page.locator('#weekly-income-section')).toBeVisible();
+
+    // Collapsed panels cost nothing until opened.
+    const collapsed = [
+        'GET /api/portfolio/history',
+        'GET /api/options/analytics/lifecycle',
+        'GET /api/options/analytics/outcomes',
+        'GET /api/watchlist',
+    ];
+    for (const key of collapsed) expect(responses.has(key), `${key} before opening`).toBe(false);
+
+    await page.locator('#growth-area > summary').click();
+    await page.locator('#outcomes-area > summary').click();
+    await page.locator('#watchlist-area > summary').click();
+    await expect.poll(() => collapsed.every((key) => responses.has(key)), { timeout: 20000 }).toBe(true);
+    for (const key of collapsed) expect(responses.get(key), key).toBe(200);
+    await expect(page.locator('#watchlist-tags')).toContainText('AAPL');
+
+    // Retired endpoints are never called: no live position re-scoring, projection or ghost panels.
+    for (const retired of [
         'GET /api/portfolio/positions',
         'GET /api/portfolio/alerts',
         'GET /api/portfolio/roll-pressure',
-        'GET /api/portfolio/weekly-income',
-        'GET /api/options/cash-status',
-        'GET /api/portfolio/history',
         'GET /api/portfolio/projection',
-        'GET /api/options/analytics/lifecycle',
-        'GET /api/options/analytics/outcomes',
-        'GET /api/options/analytics/pnl',
-        'GET /api/earnings/status',
-        'GET /api/watchlist',
+        'GET /api/options/cash-status',
         'GET /api/options/screening-config',
         'GET /api/options/watchlist-tickers',
-    ];
-    await expect.poll(() => expected.every((key) => responses.has(key)), { timeout: 20000 }).toBe(true);
-    for (const key of expected) expect(responses.get(key), key).toBe(200);
-
-    await expect(page.locator('#weekly-income-section')).toBeVisible();
-    await expect(page.locator('#position-monitor-body')).toContainText(/No open short option positions/i);
-    await expect(page.locator('#watchlist-tags')).toContainText('AAPL');
-    await expect(page.locator('#options-table-container')).toBeVisible();
+    ]) {
+        expect(responses.has(retired), retired).toBe(false);
+    }
 });
 
 test('preset change flips the active preset and triggers a republished refresh', async ({ page }) => {
@@ -157,7 +169,7 @@ test('preset change flips the active preset and triggers a republished refresh',
     await page.goto('/');
 
     await expect(page.locator('#run-preset')).toContainText('Balanced');
-    await expect(page.locator('#run-snapshot-preset')).toContainText('Balanced v9');
+    await expect(page.locator('#run-snapshot-preset')).toContainText('Balanced v10');
     await expect(page.locator('#top-recommendations-content .recommendation-card')).toHaveCount(2);
     await expect(page.locator('#top-recommendations-content')).toContainText('AAPL');
 
@@ -179,13 +191,13 @@ test('preset change flips the active preset and triggers a republished refresh',
 
     // The new run is adopted: Aggressive label, new publish, aggressive cards.
     await expect(page.locator('#run-preset')).toContainText('Aggressive', { timeout: 20000 });
-    await expect(page.locator('#run-snapshot-preset')).toContainText('Aggressive v9', { timeout: 20000 });
+    await expect(page.locator('#run-snapshot-preset')).toContainText('Aggressive v10', { timeout: 20000 });
     await expect
         .poll(() => page.locator('#run-last-success').innerText())
         .not.toBe(lastSuccessBefore);
     await expect(page.locator('#top-recommendations-content')).toContainText('MSFT', { timeout: 20000 });
     await expect(page.locator('#top-recommendations-content .recommendation-card')).toHaveCount(2);
-    await expect(page.locator('#strategy-rules-text')).toContainText('AGGRESSIVE v9');
+    await expect(page.locator('#strategy-rules-text')).toContainText('AGGRESSIVE v10');
     await expect(page.locator('#strategy-rules-text')).toContainText('0.35');
     await expect(page.locator('#strategy-rules-text')).toContainText('0.15');
     await expect(page.locator('#strategy-rules-text')).toContainText('CSP DTE 7-35 (pref 14)');
@@ -350,12 +362,13 @@ test('periodic API failure warns without losing cards and clears when reachable'
     await page.goto('/');
     const cards = page.locator('#top-recommendations-content .recommendation-card');
     await expect(cards).toHaveCount(2);
-    await page.route('**/api/run', (route) => route.fulfill({ status: 503, json: { error: 'app unavailable' } }));
+    // The 5 s poll reads the small revision token; failing it is the periodic failure.
+    await page.route('**/api/run/revision', (route) => route.fulfill({ status: 503, json: { error: 'app unavailable' } }));
     await expect(page.locator('#run-status')).toContainText('COMM ERROR', { timeout: 20000 });
     await expect(page.locator('#run-warning-banner')).toBeVisible();
     await expect(page.locator('#run-warning-banner')).toContainText('retry automatically');
     await expect(cards).toHaveCount(2);
-    await page.unroute('**/api/run');
+    await page.unroute('**/api/run/revision');
     await expect(page.locator('#run-status')).toContainText('PLANNING', { timeout: 20000 });
     await expect(page.locator('#run-warning-banner')).toBeHidden();
 });

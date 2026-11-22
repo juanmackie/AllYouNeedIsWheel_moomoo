@@ -448,10 +448,7 @@ class TestOptionsDataServiceCandidateFiltering(unittest.TestCase):
             [item["dte"] for item in result["expirations"]],
             [37, 45],
         )
-        service._screening_profile_provider.get_screening_profile.assert_called_with(
-            "PUT",
-            growth_mode_config=service._get_config().get("growth_mode", {}),
-        )
+        service._screening_profile_provider.get_screening_profile.assert_called_with("PUT")
 
     def test_option_expirations_accept_compact_broker_dates(self):
         from moomoo import RET_OK

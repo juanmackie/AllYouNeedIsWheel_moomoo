@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 
 load_dotenv()  # Load .env before any config is read
 
-from flask import current_app, redirect, render_template, request, url_for
+from flask import redirect, render_template, request, url_for
 
 from api import create_app
 from config import apply_env_overrides
@@ -97,30 +97,6 @@ def create_application():
         for k, v in connection_config.items()
     }
     logger.info(f"Using connection config: {_redacted}")
-
-    @app.context_processor
-    def inject_screening_config():
-        # Read-only effective values of the active preset (Balanced by default).
-        from core.presets import DEFAULT_PRESET_KEY, get_preset
-
-        conn_config = current_app.config.get("connection_config", {})
-        preset = get_preset(conn_config.get("wheel_preset", DEFAULT_PRESET_KEY))
-        sp = preset.to_screener_profile()
-        return {
-            "screening_config": {
-                "preset_key": preset.key,
-                "preset_label": preset.label,
-                "preset_version": preset.version,
-                "csp_default_otm_pct": sp.get("csp_default_otm_pct", 10),
-                "call_default_otm_pct": sp.get("call_default_otm_pct", 10),
-                "csp_min_dte": sp.get("csp_min_dte", 30),
-                "csp_max_dte": sp.get("csp_max_dte", 45),
-                "csp_preferred_dte": sp.get("csp_preferred_dte", 37),
-                "csp_min_otm_pct": sp.get("csp_min_otm_pct", 5),
-                "csp_max_otm_pct": sp.get("csp_max_otm_pct", 15),
-                "read_only": True,
-            }
-        }
 
     @app.after_request
     def disable_static_asset_cache(response):

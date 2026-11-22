@@ -124,6 +124,10 @@ async function tick() {
         // persistent failure must NOT count as "confirmed idle": without a token
         // we cannot prove there is nothing to watch, so the retry continues.
         inFlight = false;
+        // Forget the token: the next good response must re-read and re-render
+        // the run, or an unchanged token would leave COMM ERROR on screen after
+        // the connection has recovered.
+        haveRevision = false;
         renderRunCommunicationError();
         scheduleNext();
         return;

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderNextActions } from '../../frontend/static/js/dashboard/next-actions.js';
+import { positionLine, renderNextActions } from '../../frontend/static/js/dashboard/next-actions.js';
 
 const run = {
     run: { run_id: 'run-1', market_state: 'closed', quote_fetched_at: {} },
@@ -188,5 +188,42 @@ describe('next actions desk', () => {
         expect(summary.textContent).toContain('Cannot compare with the previous run');
         expect(summary.textContent).toContain('predates change tracking');
         expect(summary.textContent).toContain('Review the list below in full');
+    });
+});
+
+describe('held-leg position line (read from the published run)', () => {
+    const held = (position) => ({ underlying: 'AAPL', verdict: 'HOLD', position });
+
+    it('shows credit vs mark with signed percent and dollars', () => {
+        const line = positionLine(held({
+            quantity: 2, entry_credit: 2.0, mark: 0.35, dte: 12, delta: 0.21, otm_pct: 6, roll_pressure: 18.4,
+            days_to_earnings: 3,
+        }));
+        expect(line).toContain('short ×2');
+        expect(line).toContain('12 DTE');
+        expect(line).toContain('credit $2.00 → mark $0.35 (+83%, +$330)');
+        expect(line).toContain('delta 0.21');
+        expect(line).toContain('roll pressure 18');
+        expect(line).toContain('earnings in 3d');
+        // Marks are as of the last refresh, not live: the line says so.
+        expect(line).toContain('as of the published run');
+    });
+
+    it('signs a loss as -$600, never $-600, and flags ITM', () => {
+        const line = positionLine(held({ quantity: 1, entry_credit: 2.0, mark: 8.0, otm_pct: -4.5 }));
+        expect(line).toContain('-$600');
+        expect(line).not.toContain('$-600');
+        expect(line).toContain('ITM 4.5%');
+    });
+
+    it('omits P&L when the mark is unknown rather than reporting a full win', () => {
+        const line = positionLine(held({ quantity: 1, entry_credit: 2.0, mark: null }));
+        expect(line).toContain('credit $2.00');
+        expect(line).not.toContain('100%');
+        expect(line).not.toContain('mark');
+    });
+
+    it('returns null for actions without a held leg', () => {
+        expect(positionLine({ underlying: 'CASH', verdict: 'DEPLOY_CASH' })).toBeNull();
     });
 });

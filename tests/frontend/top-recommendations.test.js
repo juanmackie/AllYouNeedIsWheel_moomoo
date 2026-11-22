@@ -14,7 +14,7 @@ vi.mock('../../frontend/static/js/utils/state-model.js', () => ({
   },
 }));
 
-vi.mock('../../frontend/static/js/dashboard/options-table-rendering.js', () => ({
+vi.mock('../../frontend/static/js/dashboard/panel-loading.js', () => ({
   showPanelLoading: vi.fn(() => 'banner-1'),
   finishPanelLoading: vi.fn(),
   failPanelLoading: vi.fn(),
@@ -40,7 +40,6 @@ function setupDOM() {
     <div id="top-recommendations-container">
       <div id="top-recommendations-state"></div>
       <div id="top-recommendations-content" class="d-none">
-        <div id="capital-recovery-section" class="d-none"><div id="capital-recovery-cards"></div></div>
         <div id="top-recommendations-cards"></div>
       </div>
       <div id="top-recs-last-updated" class="d-none"></div>
@@ -134,41 +133,6 @@ describe('top-recommendations empty state', () => {
 
   afterEach(() => {
     document.body.innerHTML = '';
-  });
-
-  it('renders conservative capital recovery and CSP opportunity details', async () => {
-    const { initializeTopRecommendations } = await import(
-      '../../frontend/static/js/dashboard/top-recommendations.js'
-    );
-    const { fetchRunState } = await import('../../frontend/static/js/dashboard/api-run.js');
-    fetchRunState.mockResolvedValue({
-      success: true,
-      signals: [],
-      count: 0,
-      capital_recovery: [{
-        ticker: 'AAPL',
-        shares: 200,
-        available_contracts: 2,
-        basis_per_share: 100,
-        basis_notice: 'Moomoo average cost; historical option credits excluded.',
-        best_call_at_or_above_basis: { strike: 110, expiration: '20261218', capital_velocity_per_day: 0.0005 },
-        best_call_below_basis: { strike: 95, expiration: '20261218', loss_if_called: 300 },
-        best_csp_opportunity: { ticker: 'AMD', strike: 80, expiration: '20261218' },
-        opportunity_return_per_day_pct: 0.1,
-        opportunity_daily_dollars: 20,
-      }],
-      generated_at: '2026-09-27T12:00:00',
-    });
-
-    await initializeTopRecommendations();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    const cards = document.getElementById('capital-recovery-cards');
-    expect(cards.textContent).toContain('AAPL');
-    expect(cards.textContent).toContain('Moomoo average cost; historical option credits excluded.');
-    expect(cards.textContent).toContain('AMD');
-    expect(cards.textContent).toContain('300');
-    expect(document.getElementById('capital-recovery-section').classList.contains('d-none')).toBe(false);
   });
 
   it('shows the watchlist names that cannot fit current CSP cash', async () => {

@@ -25,10 +25,10 @@ def test_generated_capability_map_is_current():
 
 
 def test_boundary_checker_rejects_a_core_to_db_import():
-    refs = [architecture.ImportRef("core.scan_ledger", "db.sqlite_pool", "", 10)]
+    refs = [architecture.ImportRef("core.presets", "db.sqlite_pool", "", 10)]
     rules = [{"from": "core", "to": "db", "reason": "persistence is injected"}]
     errors = architecture.boundary_violations(refs, rules)
-    assert errors and "core.scan_ledger -> db.sqlite_pool" in errors[0]
+    assert errors and "core.presets -> db.sqlite_pool" in errors[0]
 
 
 def test_boundary_checker_allows_the_declared_direction():

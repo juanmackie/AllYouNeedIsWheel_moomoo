@@ -2,13 +2,12 @@
  * Account module for handling portfolio data
  * Manages account summary and positions display
  */
-import { fetchAccountData, fetchPositions, fetchEarningsStatus, refreshAllEarnings, updateSingleEarnings } from './api-portfolio.js';
+import { fetchAccountData, fetchEarningsStatus, refreshAllEarnings } from './api-portfolio.js';
 import { showAlert } from '../utils/alerts.js';
-import { escapeHtml, formatCurrency, formatPercent } from '../utils/formatters.js';
+import { formatCurrency, formatPercent } from '../utils/formatters.js';
 
 // Store account data
 let accountData = null;
-let positionsData = null;
 
 
 function getOpenDStatus() {
@@ -16,25 +15,8 @@ function getOpenDStatus() {
 }
 
 
-function getUnavailablePositionsMessage() {
-    const status = getOpenDStatus();
-    if (!status) {
-        return 'OpenD is unavailable. Position data cannot be loaded.';
-    }
-    if (status.status === 'login_required') {
-        return 'OpenD login is required to load portfolio and position data.';
-    }
-    if (status.status === 'unavailable') {
-        return status.message || 'OpenD is unavailable. Position data cannot be loaded.';
-    }
-    return 'Position data is unavailable right now.';
-}
-
-
 function updateUnavailableAccountState() {
     accountData = null;
-    positionsData = [];
-
     updateDataStatusIndicator(true);
 
     const zeroValueIds = [
@@ -62,15 +44,6 @@ function updateUnavailableAccountState() {
         leverageBar.setAttribute('aria-valuenow', '0');
         leverageBar.className = 'progress-bar bg-secondary';
     }
-
-    const positionsCountElement = document.getElementById('positions-count');
-    if (positionsCountElement) {
-        positionsCountElement.textContent = '—';
-    }
-
-    const unavailableMessage = getUnavailablePositionsMessage();
-    populateStockPositionsTable([], unavailableMessage);
-    populateOptionPositionsTable([], unavailableMessage);
 }
 
 /**
@@ -92,14 +65,6 @@ function updateAccountSummary() {
     const cashBalanceElement = document.getElementById('cash-balance');
     if (cashBalanceElement) {
         cashBalanceElement.textContent = formatCurrency(accountData.available_cash || accountData.cash_balance || 0);
-    }
-
-    // Update positions count
-    const positionsCountElement = document.getElementById('positions-count');
-    if (positionsCountElement) {
-        const posDict = accountData.positions || {};
-        const posCount = typeof posDict === 'object' ? Object.keys(posDict).length : (posDict || 0);
-        positionsCountElement.textContent = posCount;
     }
 
     // Update new margin metrics
@@ -143,253 +108,6 @@ function updateAccountSummary() {
 }
 
 /**
- * Load positions that have reached 50%+ of max profit (ready to recycle capital).
- * Fetches from the alerts endpoint which flags profit_target_progress >= 50%.
- */
-async function loadRecycleReadyPositions() {
-    try {
-        const response = await fetch('/api/portfolio/alerts');
-        if (!response.ok) return;
-        const data = await response.json();
-        if (!data || !data.alerts) return;
-
-        const recycleAlerts = data.alerts.filter(a =>
-            a.alert_type === 'profit_target_50'
-        );
-
-        const panel = document.getElementById('recycle-panel');
-        const list = document.getElementById('recycle-positions-list');
-        if (!panel || !list) return;
-
-        if (recycleAlerts.length === 0) {
-            panel.style.display = 'none';
-            return;
-        }
-
-        panel.style.display = 'block';
-        list.innerHTML = recycleAlerts.map(a =>
-            `<div class="d-flex justify-content-between align-items-center py-1 border-bottom">
-                <span><strong>${escapeHtml(a.ticker)}</strong> ${escapeHtml(a.option_type)} $${escapeHtml(a.strike)}</span>
-                <span class="badge bg-success">${escapeHtml(a.message)}</span>
-            </div>`
-        ).join('');
-    } catch (e) {
-    }
-}
-
-/**
- * Populate positions tables
- */
-function populatePositionsTable() {
-    if (!positionsData) return;
-
-    // Debug log to see what data we're working with
-    // Filter positions by security_type
-    const stockPositions = positionsData.filter(position =>
-        position.security_type === 'STK' || position.securityType === 'STK' || position.sec_type === 'STK');
-
-    const optionPositions = positionsData.filter(position =>
-        position.security_type === 'OPT' || position.securityType === 'OPT' || position.sec_type === 'OPT');
-    // Populate stock positions table
-    populateStockPositionsTable(stockPositions);
-
-    // Populate option positions table
-    populateOptionPositionsTable(optionPositions);
-}
-
-/**
- * Populate stock positions table
- * @param {Array} stockPositions - Array of stock positions
- */
-function populateStockPositionsTable(stockPositions, emptyMessage = 'No stock positions found') {
-    const stockTableBody = document.getElementById('stock-positions-table-body');
-    if (!stockTableBody) return;
-
-    // Clear table
-    stockTableBody.innerHTML = '';
-
-    if (stockPositions.length === 0) {
-        const noDataRow = document.createElement('tr');
-        const cell = document.createElement('td');
-        cell.colSpan = 6;
-        cell.className = 'text-center';
-        cell.textContent = emptyMessage;
-        noDataRow.appendChild(cell);
-        stockTableBody.appendChild(noDataRow);
-        return;
-    }
-
-    // Sort positions by market value (descending)
-    stockPositions.sort((a, b) => {
-        const marketValueA = a.market_value || 0;
-        const marketValueB = b.market_value || 0;
-        return marketValueB - marketValueA;
-    });
-
-    // Add stock positions
-    stockPositions.forEach(position => {
-        const row = document.createElement('tr');
-
-        const avgCost = position.avg_cost || position.average_cost || 0;
-        const marketValue = position.market_value || 0;
-        const unrealizedPnL = position.unrealized_pnl || 0;
-
-        // Calculate the P&L percentage based on the position's cost basis
-        let unrealizedPnLPercent = 0;
-        const totalCostBasis = Math.abs(position.position) * avgCost;
-        if (totalCostBasis > 0) {
-            unrealizedPnLPercent = (unrealizedPnL / totalCostBasis) * 100;
-        }
-
-        const pnlClass = unrealizedPnL >= 0 ? 'text-success' : 'text-danger';
-
-        		// Earnings badge - data included in positions API response
-		const earningsBadge = createEarningsBadgeHTML(position.earnings, position.symbol);
-
-        row.innerHTML = `
-            <td>${escapeHtml(position.symbol)}${earningsBadge}</td>
-            <td>${escapeHtml(position.position)}</td>
-            <td>${formatCurrency(avgCost)}</td>
-            <td>${formatCurrency(position.market_price || 0)}</td>
-            <td>${formatCurrency(marketValue)}</td>
-            <td class="${pnlClass}">${formatCurrency(unrealizedPnL)} (${formatPercent(unrealizedPnLPercent)})</td>
-        `;
-
-        stockTableBody.appendChild(row);
-    });
-}
-
-/**
- * Populate option positions table
- * @param {Array} optionPositions - Array of option positions
- */
-function populateOptionPositionsTable(optionPositions, emptyMessage = 'No option positions found') {
-    const optionTableBody = document.getElementById('option-positions-table-body');
-    if (!optionTableBody) return;
-
-    // Clear table
-    optionTableBody.innerHTML = '';
-
-    if (optionPositions.length === 0) {
-        const noDataRow = document.createElement('tr');
-        const cell = document.createElement('td');
-        cell.colSpan = 9;
-        cell.className = 'text-center';
-        cell.textContent = emptyMessage;
-        noDataRow.appendChild(cell);
-        optionTableBody.appendChild(noDataRow);
-        return;
-    }
-
-    // Group options by type (CALL/PUT)
-    const callOptions = optionPositions.filter(position => {
-        if (position.contract && position.contract.right) {
-            return position.contract.right === 'C';
-        } else {
-            const optType = position.option_type || '';
-            return optType === 'CALL' || optType === 'C' || optType === 'Call';
-        }
-    });
-
-    const putOptions = optionPositions.filter(position => {
-        if (position.contract && position.contract.right) {
-            return position.contract.right === 'P';
-        } else {
-            const optType = position.option_type || '';
-            return optType === 'PUT' || optType === 'P' || optType === 'Put';
-        }
-    });
-
-    // Sort each group by market value (descending)
-    const sortOptions = (a, b) => {
-        const marketValueA = a.market_value || 0;
-        const marketValueB = b.market_value || 0;
-        return marketValueB - marketValueA;
-    };
-
-    callOptions.sort(sortOptions);
-    putOptions.sort(sortOptions);
-
-    // Add CALL options with header if there are any
-    if (callOptions.length > 0) {
-        const callHeader = document.createElement('tr');
-        callHeader.className = 'table-primary';
-        callHeader.innerHTML = `<td colspan="9" class="fw-bold">CALL OPTIONS (${callOptions.length})</td>`;
-        optionTableBody.appendChild(callHeader);
-
-        addOptionsToTable(callOptions, optionTableBody);
-    }
-
-    // Add PUT options with header if there are any
-    if (putOptions.length > 0) {
-        const putHeader = document.createElement('tr');
-        putHeader.className = 'table-warning';
-        putHeader.innerHTML = `<td colspan="9" class="fw-bold">PUT OPTIONS (${putOptions.length})</td>`;
-        optionTableBody.appendChild(putHeader);
-
-        addOptionsToTable(putOptions, optionTableBody);
-    }
-}
-
-/**
- * Add options to the table
- * @param {Array} options - Array of option positions
- * @param {HTMLElement} tableBody - Table body element
- */
-function addOptionsToTable(options, tableBody) {
-    options.forEach(position => {
-        const row = document.createElement('tr');
-
-        const avgCost = position.avg_cost || position.average_cost || 0;
-        const marketValue = position.market_value || 0;
-        const unrealizedPnL = position.unrealized_pnl || 0;
-
-        // Calculate the P&L percentage based on the position's cost basis
-        let unrealizedPnLPercent = 0;
-        const totalCostBasis = Math.abs(position.position) * avgCost * 100;
-        if (totalCostBasis > 0) {
-            unrealizedPnLPercent = (unrealizedPnL / totalCostBasis) * 100;
-        }
-
-        // Extract option details
-        let optionType = '-';
-        let strike = '-';
-        let expiry = '-';
-
-        // Get option details from either contract object or direct properties
-        if (position.contract && position.contract.right) {
-            optionType = position.contract.right === 'P' ? 'PUT' : 'CALL';
-            strike = position.contract.strike ? formatCurrency(position.contract.strike) : '-';
-            expiry = position.contract.lastTradeDateOrContractMonth || '-';
-        } else {
-            // Try to get from direct properties
-            optionType = position.option_type || '-';
-            strike = position.strike ? formatCurrency(position.strike) : '-';
-            expiry = position.expiration || '-';
-        }
-
-        const pnlClass = unrealizedPnL >= 0 ? 'text-success' : 'text-danger';
-
-        		// Earnings badge - data included in positions API response
-		const earningsBadge = createEarningsBadgeHTML(position.earnings, position.symbol);
-
-        row.innerHTML = `
-            <td>${escapeHtml(position.symbol)}${earningsBadge}</td>
-            <td>${escapeHtml(position.position)}</td>
-            <td>${escapeHtml(optionType)}</td>
-            <td>${escapeHtml(strike)}</td>
-            <td>${escapeHtml(expiry)}</td>
-            <td>${formatCurrency(avgCost)}</td>
-            <td>${formatCurrency(position.market_price || 0)}</td>
-            <td>${formatCurrency(marketValue)}</td>
-            <td class="${pnlClass}">${formatCurrency(unrealizedPnL)} (${formatPercent(unrealizedPnLPercent)})</td>
-        `;
-
-        tableBody.appendChild(row);
-    });
-}
-
-/**
  * Load portfolio data from API
  */
 async function loadPortfolioData() {
@@ -398,8 +116,6 @@ async function loadPortfolioData() {
         accountData = await fetchAccountData();
         if (accountData) {
             updateAccountSummary();
-            await loadPositionsTable();
-            loadRecycleReadyPositions();
         } else {
             updateUnavailableAccountState();
         }
@@ -407,25 +123,6 @@ async function loadPortfolioData() {
         console.error('Error loading portfolio data:', error);
         showAlert('Error loading portfolio data. Please check your connection to moomoo OpenD.', 'danger');
         updateUnavailableAccountState();
-    }
-}
-
-/**
- * Load positions data from API
- */
-async function loadPositionsTable() {
-    const data = await fetchPositions();
-    if (data) {
-        positionsData = data;
-        if (!accountData && document.getElementById('positions-count')) {
-            document.getElementById('positions-count').textContent = positionsData.length || 0;
-        }
-        populatePositionsTable();
-    } else {
-        positionsData = [];
-        const unavailableMessage = getUnavailablePositionsMessage();
-        populateStockPositionsTable([], unavailableMessage);
-        populateOptionPositionsTable([], unavailableMessage);
     }
 }
 
@@ -520,10 +217,6 @@ function initEarningsUI() {
 
                 if (result && result.success) {
                     showAlert(`Successfully refreshed earnings for ${result.updated_count} symbols.`, 'success');
-                    // Reload positions to show new badges
-                    if (typeof loadPositionsTable === 'function') {
-                        loadPositionsTable();
-                    }
                 } else {
                     showAlert('Failed to refresh earnings.', 'danger');
                 }
@@ -606,64 +299,9 @@ export {
     formatCurrency,
     formatPercent,
     updateAccountSummary,
-    populatePositionsTable,
     loadPortfolioData,
-    loadPositionsTable,
     updateDataStatusIndicator
 };
-
-/**
- * Creates HTML for the earnings badge
- * @param {Object} earnings - Earnings data from API
- * @returns {string} HTML string
- */
-
-/**
- * Creates HTML for the earnings badge
- * @param {Object} earnings - Earnings data from API
- * @param {string} ticker - The stock symbol
- * @returns {string} HTML string
- */
-function createEarningsBadgeHTML(earnings, ticker) {
-	if (!earnings) {
-        // Even if no earnings, return a tiny refresh icon if it's a known symbol
-        return ` <i class="bi bi-arrow-clockwise earnings-refresh-btn text-muted"
-            data-ticker="${escapeHtml(ticker)}"
-            title="Update earnings data for ${escapeHtml(ticker)}"
-            style="cursor: pointer; font-size: 0.75rem;"></i>`;
-    }
-
-	const dateStr = earnings.date
-		? new Date(earnings.date + 'T00:00:00').toLocaleDateString()
-		: '';
-	const daysText = earnings.days === 0
-		? 'today'
-		: (earnings.days === 1 ? 'tomorrow' : `in ${earnings.days} days`);
-	const level = earnings.level || 'soon';
-
-	const sourceParts = [];
-	if (earnings.time_of_day) sourceParts.push(earnings.time_of_day);
-	if (earnings.earnings_source) sourceParts.push(earnings.earnings_source);
-	const sourceInfo = sourceParts.length ? ` · ${sourceParts.join(' · ')}` : '';
-
-	// Three-tier badge: red (today), yellow (1-7 days), blue (8-30 days)
-	let badgeClass;
-	if (level === 'today') {
-		badgeClass = 'badge bg-danger';
-	} else if (level === 'upcoming') {
-		badgeClass = 'badge bg-info text-dark';
-	} else {
-		badgeClass = 'badge bg-warning text-dark';
-	}
-
-	return ` <span class="${badgeClass}"
-		title="${escapeHtml('Earnings ' + daysText + ' (' + dateStr + ')' + sourceInfo)}"
-		style="font-size: 0.65rem; font-weight: 600; cursor: help;">(e)</span><i class="bi bi-arrow-clockwise earnings-refresh-btn ms-1 text-muted"
-            data-ticker="${escapeHtml(ticker)}"
-            title="Refresh earnings data for ${escapeHtml(ticker)}"
-            style="cursor: pointer; font-size: 0.6rem;"></i>`;
-}
-
 
 // Initialize Earnings UI
 document.addEventListener('DOMContentLoaded', () => {

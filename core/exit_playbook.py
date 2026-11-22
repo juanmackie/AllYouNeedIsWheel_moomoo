@@ -45,7 +45,6 @@ from math import isfinite
 VERDICT_HOLD = "HOLD"
 VERDICT_TAKE_PROFIT = "TAKE_PROFIT"
 VERDICT_ROLL = "ROLL"
-VERDICT_ROTATE = "ROTATE"
 VERDICT_CLOSE = "CLOSE"
 VERDICT_LET_ASSIGN = "LET_ASSIGN"
 
@@ -59,7 +58,6 @@ class ExitThresholds:
     exit_delta: float = 0.65  # |delta| at which the position is closed
     deep_itm_pct: float = 15.0  # ITM beyond this % -> close
     stop_loss_pct: float = -100.0  # captured % at or below -> close (-100 = 2x entry credit)
-    rotate_min_multiplier: float = 2.0  # fresh net return/day must be at least 2x held rate
     repair_defend_delta: float = 0.40
     repair_defend_dte: int = 3
     repair_defend_otm_pct: float = 2.0
@@ -105,7 +103,6 @@ def evaluate_exit(
     days_to_earnings: int | None = None,
     days_to_ex_dividend: int | None = None,
     thresholds: ExitThresholds | None = None,
-    rotation_comparison: dict | None = None,
     roll_target: dict | None = None,
     assignment_pnl: float | None = None,
     assignment_strike: float | None = None,
@@ -125,7 +122,6 @@ def evaluate_exit(
         days_to_ex_dividend: calendar days until the next ex-dividend date, or
             None when unknown. Only meaningful for short CALLs.
         thresholds: preset overrides; defaults when omitted.
-        rotation_comparison: quotes, capital, DTE, and known per-contract fees for the old and fresh contracts.
         roll_target: a fresh, eligible same-underlying/same-side replacement; absent targets suppress ROLL.
     """
     t = thresholds or ExitThresholds()
@@ -238,54 +234,6 @@ def evaluate_exit(
             f"({captured_profit_pct:.0f}% captured, stop {t.stop_loss_pct:.0f}%)"
         )
         return _verdict(VERDICT_CLOSE)
-
-    # 4c. Rotate only when bid/ask execution prices and both per-contract fees
-    # are known. Unknown prospective fees are never treated as zero.
-    if rotation_comparison is not None:
-        comparison = rotation_comparison
-        fee_values = (comparison.get("close_fee"), comparison.get("open_fee"))
-        if any(value is None for value in fee_values):
-            reasons.append("ROTATE comparison unavailable: round-trip fees unknown")
-        else:
-            keys = (
-                "held_mark",
-                "held_capital",
-                "held_dte",
-                "close_ask",
-                "fresh_bid",
-                "fresh_capital",
-                "fresh_dte",
-                "close_fee",
-                "open_fee",
-            )
-            try:
-                values = {key: float(comparison[key]) for key in keys}
-                valid = all(isfinite(value) for value in values.values())
-            except (KeyError, TypeError, ValueError):
-                values, valid = {}, False
-            if (
-                not valid
-                or min(values["held_capital"], values["held_dte"], values["fresh_capital"], values["fresh_dte"]) <= 0
-            ):
-                reasons.append("ROTATE comparison unavailable: incomplete or invalid return inputs")
-            else:
-                held_rate = values["held_mark"] * 100 / (values["held_capital"] * values["held_dte"])
-                fresh_net_credit = (
-                    values["fresh_bid"] * 100 - values["close_ask"] * 100 - values["close_fee"] - values["open_fee"]
-                )
-                fresh_rate = fresh_net_credit / (values["fresh_capital"] * values["fresh_dte"])
-                if held_rate > 0 and fresh_rate >= held_rate * t.rotate_min_multiplier:
-                    target = comparison.get("target")
-                    label = _target_label(target)
-                    reasons.append(
-                        f"Fresh net return/day is {fresh_rate / held_rate:.1f}x held return/day "
-                        f"after bid/ask spread and known fees; rotate to {label}"
-                    )
-                    return _verdict(VERDICT_ROTATE, target)
-                reasons.append(
-                    f"Fresh net return/day does not reach {t.rotate_min_multiplier:.1f}x held return/day "
-                    "after spread and fees"
-                )
 
     # 5. Roll window for a safe OTM position. Do not issue an unnamed roll.
     if 0 <= dte <= t.roll_dte and not is_itm:

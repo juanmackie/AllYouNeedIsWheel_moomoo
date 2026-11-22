@@ -46,7 +46,6 @@
       "api/services/outcome_service.py::_build_record": 152,
       "api/services/recommendations.py::RecommendationEngine.get_top_recommendations": 855,
       "core/exit_playbook.py::evaluate_exit": 214,
-      "core/monte_carlo.py::project_nav": 170,
       "core/position_scorer.py::score_existing_position": 161,
       "core/wheel_campaign.py::build_campaign": 161,
       "core/wheel_decision.py::score_contract": 558,
@@ -146,14 +145,12 @@
         "db/iv_repository.py",
         "db/option_chain_repository.py",
         "db/portfolio_snapshots_repository.py",
-        "db/trade_events_repository.py",
-        "db/scan_ledger_repository.py"
+        "db/trade_events_repository.py"
       ],
       "tests": [
         "tests/test_database.py",
         "tests/test_fills_repository.py",
-        "tests/test_portfolio_snapshots.py",
-        "tests/test_scan_ledger.py"
+        "tests/test_portfolio_snapshots.py"
       ]
     },
     {
@@ -173,7 +170,6 @@
         "core/scoring_factors.py",
         "core/sizing.py",
         "core/greeks.py",
-        "core/scan_ledger.py",
         "api/services/recommendations.py",
         "api/services/recommendation_ranking.py",
         "api/services/options_data.py",
@@ -194,20 +190,16 @@
         "tests/test_wheel_parity.py",
         "tests/test_sizing.py",
         "tests/test_greeks.py",
-        "tests/test_scan_ledger.py",
         "tests/test_raw_scan_replay.py",
         "tests/test_strategy_evidence.py"
       ]
     },
     {
       "id": "portfolio-and-growth",
-      "summary": "Portfolio context, holdings basis/campaigns, position monitor, exit playbook, flow-adjusted growth accounting, next-action identity and run-to-run change diffing, and the growth/roll-pressure HTTP surface.",
+      "summary": "Portfolio context, holdings basis/campaigns, exit playbook, flow-adjusted growth accounting, next-action identity and run-to-run change diffing, and the growth HTTP surface.",
       "entry_points": [
         "GET /api/portfolio",
-        "GET /api/portfolio/history",
-        "GET /api/portfolio/projection",
-        "GET /api/alerts",
-        "GET /api/roll-pressure"
+        "GET /api/portfolio/history"
       ],
       "owns": [
         "core/portfolio_snapshot.py",
@@ -215,15 +207,12 @@
         "core/position_scorer.py",
         "core/exit_playbook.py",
         "core/growth_mode.py",
-        "core/monte_carlo.py",
         "core/action_plan.py",
         "api/services/portfolio_service.py",
         "api/services/portfolio_context.py",
         "api/services/portfolio_scoring.py",
         "api/services/roll_diagnostics.py",
         "api/routes/portfolio.py",
-        "api/routes/roll_pressure.py",
-        "api/routes/alerts.py",
         "core/growth_accounting.py",
         "core/run_changes.py"
       ],
@@ -236,11 +225,8 @@
         "tests/test_exit_playbook.py",
         "tests/test_growth_mode.py",
         "tests/test_growth_pace.py",
-        "tests/test_monte_carlo.py",
         "tests/test_action_plan.py",
         "tests/test_routes_portfolio.py",
-        "tests/test_routes_alerts.py",
-        "tests/test_projection_route.py",
         "tests/test_growth_accounting.py",
         "tests/test_run_changes.py"
       ]
@@ -312,7 +298,8 @@
         "api/services/account_pnl_service.py",
         "core/outcome_attribution.py",
         "core/wheel_campaign.py",
-        "core/account_pnl.py"
+        "core/account_pnl.py",
+        "api/services/link_suggestions.py"
       ],
       "tests": [
         "tests/test_outcome_attribution.py",
@@ -321,27 +308,24 @@
         "tests/test_campaign_service.py",
         "tests/test_campaign_fills_service.py",
         "tests/test_fills_repository.py",
-        "tests/test_account_pnl.py"
+        "tests/test_account_pnl.py",
+        "tests/test_link_suggestions.py"
       ]
     },
     {
-      "id": "settings-and-ledger",
-      "summary": "Versioned wheel presets, settings persistence, and the read-only scan ledger API.",
+      "id": "settings",
+      "summary": "Versioned wheel presets and settings persistence.",
       "entry_points": [
         "GET /api/settings",
-        "POST /api/settings",
-        "GET /api/ledger/scans",
-        "GET /api/ledger/scans/stats"
+        "POST /api/settings"
       ],
       "owns": [
         "core/presets.py",
-        "api/routes/settings.py",
-        "api/routes/ledger.py"
+        "api/routes/settings.py"
       ],
       "tests": [
         "tests/test_presets.py",
-        "tests/test_routes_settings.py",
-        "tests/test_scan_ledger.py"
+        "tests/test_routes_settings.py"
       ]
     },
     {

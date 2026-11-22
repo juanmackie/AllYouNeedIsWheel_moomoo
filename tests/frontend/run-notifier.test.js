@@ -300,6 +300,36 @@ describe('shared run-state poll', () => {
     expect(renderRunStrip).toHaveBeenCalledTimes(1);
   });
 
+  it('re-renders the strip when the poll recovers, so COMM ERROR cannot outlive the outage', async () => {
+    const { startRunStatePoll, onRunPublished } = await loadModule();
+    const published = vi.fn();
+    onRunPublished(published);
+
+    let outage = false;
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url === '/api/run/revision') {
+        if (outage) throw new TypeError('network down');
+        return { ok: true, json: async () => rev('aaa', { state: 'succeeded' }) };
+      }
+      if (url === '/api/run') return { ok: true, json: async () => RUN('aaa', 'succeeded') };
+      return { ok: false, json: async () => ({}) };
+    }));
+
+    startRunStatePoll();
+    await settleTimers(0); // baseline: strip rendered once
+    const { renderRunCommunicationError, renderRunStrip } = await import('../../frontend/static/js/dashboard/run-strip.js');
+    expect(renderRunStrip).toHaveBeenCalledTimes(1);
+
+    outage = true;
+    await settleTimers(POLL_INTERVAL_MS);
+    expect(renderRunCommunicationError).toHaveBeenCalledTimes(1);
+
+    outage = false; // same token as before the outage
+    await settleTimers(POLL_INTERVAL_MS);
+    expect(renderRunStrip).toHaveBeenCalledTimes(2); // the warning is replaced, not left stale
+    expect(published).toHaveBeenCalledTimes(1); // recovery is not a new publication
+  });
+
   it.each([503, 'malformed'])('warns on a bad poll response (%s) and continues polling', async (failure) => {
     const { startRunStatePoll } = await loadModule();
     let revisionReads = 0;

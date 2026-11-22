@@ -52,6 +52,15 @@ class WheelPreset:
     repair_defend_dte: int
     repair_defend_otm_pct: float
     roll_dte: int
+    # Exit discipline (replay evidence: stop and early-roll rules flipped the
+    # published-pick edge positive). Percent units: ``exit_profit_take_pct`` and
+    # ``exit_deep_itm_pct`` are positive; ``exit_stop_loss_pct`` is the captured
+    # percent of entry credit at or below which the short is closed (-100 buys
+    # back at 2x the entry credit); ``exit_delta`` is |delta|.
+    exit_profit_take_pct: float
+    exit_stop_loss_pct: float
+    exit_delta: float
+    exit_deep_itm_pct: float
     plan_max_strikes_per_underlying: int
     plan_max_cash_pct_per_underlying: float
     plan_group_cap_pct: float
@@ -99,6 +108,10 @@ class WheelPreset:
             "repair_defend_dte": self.repair_defend_dte,
             "repair_defend_otm_pct": self.repair_defend_otm_pct,
             "roll_dte": self.roll_dte,
+            "exit_profit_take_pct": self.exit_profit_take_pct,
+            "exit_stop_loss_pct": self.exit_stop_loss_pct,
+            "exit_delta": self.exit_delta,
+            "exit_deep_itm_pct": self.exit_deep_itm_pct,
             "plan_max_strikes_per_underlying": self.plan_max_strikes_per_underlying,
             "plan_max_cash_pct_per_underlying": self.plan_max_cash_pct_per_underlying,
             "plan_group_cap_pct": self.plan_group_cap_pct,
@@ -117,7 +130,7 @@ class WheelPreset:
 WHEEL_PRESETS: dict[str, WheelPreset] = {
     "conservative": WheelPreset(
         key="conservative",
-        version=9,
+        version=10,
         label="Conservative",
         description="Stricter liquidity, smaller allocations, farther OTM strikes.",
         target_account_multiple=5.0,
@@ -147,6 +160,10 @@ WHEEL_PRESETS: dict[str, WheelPreset] = {
         repair_defend_dte=3,
         repair_defend_otm_pct=2.0,
         roll_dte=21,
+        exit_profit_take_pct=50.0,
+        exit_stop_loss_pct=-100.0,
+        exit_delta=0.65,
+        exit_deep_itm_pct=15.0,
         plan_max_strikes_per_underlying=1,
         plan_max_cash_pct_per_underlying=35.0,
         plan_group_cap_pct=35.0,
@@ -154,7 +171,7 @@ WHEEL_PRESETS: dict[str, WheelPreset] = {
     ),
     "balanced": WheelPreset(
         key="balanced",
-        version=9,
+        version=10,
         label="Balanced",
         description="Moderate DTE/delta/liquidity and position-size limits (default).",
         target_account_multiple=5.0,
@@ -184,6 +201,10 @@ WHEEL_PRESETS: dict[str, WheelPreset] = {
         repair_defend_dte=3,
         repair_defend_otm_pct=2.0,
         roll_dte=10,
+        exit_profit_take_pct=50.0,
+        exit_stop_loss_pct=-100.0,
+        exit_delta=0.65,
+        exit_deep_itm_pct=15.0,
         plan_max_strikes_per_underlying=1,
         plan_max_cash_pct_per_underlying=35.0,
         plan_group_cap_pct=35.0,
@@ -191,7 +212,7 @@ WHEEL_PRESETS: dict[str, WheelPreset] = {
     ),
     "aggressive": WheelPreset(
         key="aggressive",
-        version=9,
+        version=10,
         label="Aggressive",
         description="Shorter DTE, broader deltas, and larger allocations.",
         target_account_multiple=5.0,
@@ -221,6 +242,10 @@ WHEEL_PRESETS: dict[str, WheelPreset] = {
         repair_defend_dte=3,
         repair_defend_otm_pct=2.0,
         roll_dte=5,
+        exit_profit_take_pct=50.0,
+        exit_stop_loss_pct=-100.0,
+        exit_delta=0.65,
+        exit_deep_itm_pct=15.0,
         plan_max_strikes_per_underlying=1,
         plan_max_cash_pct_per_underlying=35.0,
         plan_group_cap_pct=35.0,

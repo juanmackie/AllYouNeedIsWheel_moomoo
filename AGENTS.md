@@ -12,7 +12,7 @@ AllYouNeedIsWheel is a wheel desk: it publishes ordered next actions for broker 
 
 - `app.py` — Flask application factory, config load, SQLite data layer, one-screen dashboard, redirects for retired /portfolio and /options paths. Explicit application startup recovers persisted active refresh attempts when no process-local worker owns them, preserving published snapshots. Runtime services start only via explicit entry points (`run_api.py`, `python app.py`); importing never opens the DB or starts threads.
 - `config.py` — application defaults and environment overrides, including the wheel risk preset default.
-- `api/` — route blueprints and service orchestration (run, settings, watchlist, options, portfolio, roll pressure, alerts, earnings, ledger, source policy); `api/services/recommendation_ranking.py` owns shortlist ordering.
+- `api/` — route blueprints and service orchestration (run, settings, watchlist, options, portfolio, earnings, source policy); `api/services/recommendation_ranking.py` owns shortlist ordering.
 - `core/` — trading, scoring, connection, cache, wheel runner, immutable run model, presets, exit playbook, growth math, decision logic.
 - `db/` — SQLite schema, migrations, pooling, repositories.
 - `frontend/` — Jinja templates, CSS, static assets, browser JS for the one-screen dashboard.

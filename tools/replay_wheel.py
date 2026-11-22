@@ -20,6 +20,8 @@ from core.utils import safe_float
 
 NY = ZoneInfo("America/New_York")
 SLIPPAGE = (0.0, 0.25, 0.5)
+# Post-assignment share-stop study levels: fraction below the assignment strike.
+SHARE_STOPS = (0.10, 0.15, 0.20)
 NOTES = [
     "SIMULATED: independent one-contract paths, not actual fills or a portfolio backtest. Do not sum overlapping paths.",
     "Only published Moomoo signals are used; no option quotes are generated or fetched from another provider.",
@@ -31,6 +33,9 @@ NOTES = [
     "Open shares use the last common-session broker close. An open option without a mark has unknown P&L.",
     "Dividends, interest, taxes, and corporate actions below the replay detection threshold are not modeled. "
     "Missing adjusted prices limit corporate-action detection.",
+    "Share-stop study: a counterfactual sells assigned shares at the first daily close at least X% below the "
+    "assignment strike while no call is open. Premium already collected stays, no later leg is opened, and no option "
+    "mark is invented. It is evidence for a possible rule, not a rule the app applies.",
     "This section does not change the CSP walk-forward verdict, app ranking, presets, or broker-history capability gates.",
 ]
 
@@ -152,6 +157,7 @@ def _path(put, calls, prices, fees, dates):
         return {**path, "status": "unresolved", "reason": "missing_candle"}
     cash = {str(s): 0.0 for s in SLIPPAGE}
     leg, shares, end, status = put, 0, dates[-1], "unresolved"
+    assigned_on = None
     while leg is not None:
         path["legs"].append(
             {
@@ -183,6 +189,7 @@ def _path(put, calls, prices, fees, dates):
                 status = "put_expired"
                 break
             shares = 100
+            assigned_on = end
             cash = {s: value - basis * 100 - fees["stock_sale_fee"] for s, value in cash.items()}
         elif stock.close > leg["strike"]:
             cash = {s: value + leg["strike"] * 100 - fees["stock_sale_fee"] for s, value in cash.items()}
@@ -228,7 +235,79 @@ def _path(put, calls, prices, fees, dates):
         "return_by_slippage": {s: value / capital for s, value in pnl.items()},
         "stock_pnl": capital * (final.close / anchor.open - 1) - fees["stock_sale_fee"],
         "spy_pnl": capital * (spy_final.close / spy_anchor.open - 1) - fees["stock_sale_fee"],
+        "share_stops": _share_stops(path["legs"], assigned_on, basis, prices[ticker], dates, end, fees),
     }
+
+
+def _share_stops(legs, assigned_on, basis, series, dates, end, fees):
+    """Counterfactual share stops for an assigned path; ``None`` when never assigned.
+
+    A level maps to ``None`` when it never triggers (the base path is unchanged),
+    otherwise to the stop day and the P&L of selling the shares there.
+    """
+    if assigned_on is None:
+        return None
+    calls = [
+        (date.fromisoformat(leg["entry"]), leg["expiration"])
+        for leg in legs
+        if leg["option_type"] == "CALL" and isinstance(leg["expiration"], str)
+    ]
+    closes = [
+        (day, series.bars[day].close)
+        for day in dates
+        if assigned_on < day <= end
+        and day in series.bars
+        and not any(entry <= day < date.fromisoformat(expiry) for entry, expiry in calls)
+    ]
+    out = {}
+    for level in SHARE_STOPS:
+        hit = next(((day, close) for day, close in closes if close <= basis * (1 - level)), None)
+        if hit is None:
+            out[str(level)] = None
+            continue
+        day, close = hit
+        pnl = {}
+        for s in SLIPPAGE:
+            premium = sum(
+                100 * (leg["bid"] - s * (leg["ask"] - leg["bid"])) - fees["option_fee_per_contract"]
+                for leg in legs
+                if date.fromisoformat(leg["entry"]) <= day
+            )
+            pnl[str(s)] = premium - basis * 100 - fees["stock_sale_fee"] + close * 100 - fees["stock_sale_fee"]
+        out[str(level)] = {"stopped_on": day.isoformat(), "pnl_by_slippage": pnl}
+    return out
+
+
+def share_stop_summary(paths):
+    """Mean per-path P&L with and without each share stop (slippage 0.25).
+
+    Counts only paths that held shares and have a known P&L. Paths overlap, so
+    means are shown per path, never summed into a portfolio result.
+    """
+    key = str(SLIPPAGE[1])
+    held = [p for p in paths if p.get("share_stops") is not None and p.get("pnl_by_slippage")]
+    summary = {"paths": len(held), "levels": {}}
+    if not held:
+        return summary
+    base = sum(p["pnl_by_slippage"][key] for p in held) / len(held)
+    summary["base_mean_pnl"] = round(base, 2)
+    for level in SHARE_STOPS:
+        name = str(level)
+        triggered = [p for p in held if p["share_stops"].get(name)]
+        with_stop = sum(
+            (
+                p["share_stops"][name]["pnl_by_slippage"][key]
+                if p["share_stops"].get(name)
+                else p["pnl_by_slippage"][key]
+            )
+            for p in held
+        ) / len(held)
+        summary["levels"][name] = {
+            "triggered": len(triggered),
+            "mean_pnl": round(with_stop, 2),
+            "mean_change_vs_base": round(with_stop - base, 2),
+        }
+    return summary
 
 
 def replay_wheel(snapshots, prices, fees, last_date, *, fees_by_scope=None):
@@ -245,6 +324,7 @@ def replay_wheel(snapshots, prices, fees, last_date, *, fees_by_scope=None):
     return {
         "simulated": True,
         "paths": paths,
+        "share_stop_study": share_stop_summary(paths),
         "status_counts": dict(Counter(p["status"] for p in paths)),
         "unresolved_reasons": dict(Counter(p["reason"] for p in paths if p.get("reason"))),
         "skipped_signals": skipped,
@@ -277,4 +357,20 @@ def render_wheel(report):
             f"{len(path['legs'])} | {values} | {path.get('capital_days', 'unknown')} | {baseline} | "
             f"{fee_note} | {path.get('reason', '')} |"
         )
+    study = report.get("share_stop_study") or {}
+    lines += ["", "### Post-assignment share stop (SIMULATED counterfactual)", ""]
+    if not study.get("paths"):
+        lines.append("No assigned path with a known P&L; the study has no evidence yet.")
+    else:
+        lines += [
+            f"Paths that held shares with known P&L: {study['paths']}; mean P&L per path without a stop: "
+            f"{study['base_mean_pnl']:.2f} (slippage 0.25). Means are per path, never summed.",
+            "",
+            "| Stop below assignment strike | Paths stopped | Mean P&L per path | Change vs no stop |",
+            "|---|---|---|---|",
+        ]
+        for level, row in study["levels"].items():
+            lines.append(
+                f"| {float(level):.0%} | {row['triggered']} | {row['mean_pnl']:.2f} | {row['mean_change_vs_base']:+.2f} |"
+            )
     return lines

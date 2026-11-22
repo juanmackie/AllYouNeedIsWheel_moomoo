@@ -41,6 +41,31 @@ def _leg(row, side, quantity=None):
     }
 
 
+def _position_facts(row):
+    """Display-only facts about the held leg as of this refresh (never hashed).
+
+    Marks and P&L come from the published run, so the desk reads one snapshot
+    instead of re-scoring open options against the broker on every page load.
+    """
+    decision = row.get("wheel_decision") or {}
+    bid = safe_float(row.get("bid", decision.get("bid")), None)
+    ask = safe_float(row.get("ask", decision.get("ask")), None)
+    mark = safe_float(decision.get("mid_price"), None)
+    if not mark and bid and ask:
+        mark = (bid + ask) / 2
+    delta = safe_float(decision.get("delta"), None)
+    return {
+        "quantity": int(abs(safe_float(row.get("quantity", row.get("position", 1))))) or 1,
+        "entry_credit": safe_float(row.get("avg_cost"), None) or None,
+        "mark": mark or None,
+        "delta": abs(delta) if delta else None,
+        "dte": row.get("dte"),
+        "otm_pct": safe_float(row.get("otm_pct"), None),
+        "roll_pressure": safe_float(row.get("roll_pressure"), None),
+        "days_to_earnings": decision.get("days_to_earnings"),
+    }
+
+
 def _material_fields(action):
     """The fields that make this decision different from another revision of it."""
     ticket = action.get("ticket") or {}
@@ -154,10 +179,10 @@ def build_next_actions(
         else:
             reasons = list(row.get("exit_reasons") or row.get("reasons") or [])
         ticket = None
-        if verdict in {"CLOSE", "TAKE_PROFIT", "ROLL", "ROTATE"}:
+        if verdict in {"CLOSE", "TAKE_PROFIT", "ROLL"}:
             legs = [_leg(row, "BUY", quantity)]
             kind = "close"
-            if verdict in {"ROLL", "ROTATE"} and target:
+            if verdict == "ROLL" and target:
                 legs.append(_leg(target, "SELL", quantity))
                 kind = "roll"
             ticket = {"kind": kind, "legs": legs, "lane": "roll_candidates", "net_credit": row.get("net_credit")}
@@ -167,6 +192,7 @@ def build_next_actions(
                 "wheel_state": "SHARES_COVERED" if right in {"CALL", "C"} else "SHORT_PUT",
                 "verdict": verdict,
                 "held_contract": _leg(row, "BUY", quantity),
+                "position": _position_facts(row),
                 "reasons": reasons,
                 "reason_codes": list(row.get("exit_reason_codes") or []),
                 "ticket": ticket,
@@ -266,7 +292,6 @@ def _rank(actions):
         "CLOSE": 1,
         "TAKE_PROFIT": 3,
         "ROLL": 4,
-        "ROTATE": 4,
         "SELL_CALL": 5,
         "SELL_REPAIR_CALL": 6,
         "DEPLOY_CASH": 7,

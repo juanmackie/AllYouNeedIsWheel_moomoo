@@ -60,6 +60,48 @@ class TestRateLimiter(unittest.TestCase):
 
         self.assertGreater(stats["rate_limit_waits"], 0)
 
+    def test_window_paced_limiter_is_not_slowed_by_a_redundant_burst_cooldown(self):
+        """A burst rule equal to the quota adds only delay; the sliding window already enforces it.
+
+        OpenD allows 10 option-chain requests per 30 s. When each chain call takes
+        about 2.95 s, ten requests land just inside one window; a burst threshold
+        and window equal to the quota then added a 5 s cooldown on top of a 2.5 s
+        window wait and stretched a 67-symbol cold discovery from ~204 s to ~228 s.
+        """
+        clock = FakeClock()
+        with (
+            patch("core.rate_limiter.time.time", side_effect=clock.time),
+            patch("core.rate_limiter.time.sleep", side_effect=clock.sleep),
+        ):
+            limiter = RateLimiter(
+                max_requests_per_window=10,
+                rate_limit_window=30,
+                burst_threshold=10,
+                burst_window=30,
+                min_request_spacing=0.1,
+            )
+            starts = []
+            for _ in range(67):
+                limiter.check_rate_limit()
+                starts.append(clock.time())
+                clock.sleep(2.95)
+
+        # The OpenD quota is never exceeded: any 11 consecutive requests span more than 30 s.
+        for i in range(len(starts) - 10):
+            self.assertGreater(starts[i + 10] - starts[i], 30.0)
+        # The window alone paces the scan (~204 s); stacked cooldowns took ~228 s.
+        self.assertLess(clock.time(), 210.0)
+
+    def test_burst_rule_stays_active_when_it_is_stricter_than_the_window(self):
+        limiter = RateLimiter(max_requests_per_window=10, rate_limit_window=30, burst_threshold=2, burst_window=5)
+
+        self.assertTrue(limiter._burst_rule_applies())
+        self.assertFalse(
+            RateLimiter(
+                max_requests_per_window=10, rate_limit_window=30, burst_threshold=10, burst_window=30
+            )._burst_rule_applies()
+        )
+
     def test_thread_safety(self):
         """Test that rate limiter is thread-safe."""
         clock = FakeClock()

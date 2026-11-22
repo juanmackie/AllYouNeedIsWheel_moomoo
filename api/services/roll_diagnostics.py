@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import logging
 
+from core.utils import safe_float
+
 logger = logging.getLogger("api.services.roll_diagnostics")
 
 
@@ -56,6 +58,7 @@ def build_roll_decisions(portfolio_context, conn, fresh_candidates=None, *, iv_e
                     "bid": decision.bid,
                     "ask": decision.ask,
                     "quantity": abs(float(pos.get("position", 0) or 0)),
+                    "avg_cost": safe_float(pos.get("avg_cost"), None),
                     "exit_reason_codes": getattr(decision, "exit_reason_codes", []),
                     "wheel_decision": decision.to_dict(),
                 }

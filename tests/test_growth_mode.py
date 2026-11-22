@@ -18,7 +18,6 @@ from core.growth_mode import (
     compute_confidence_score,
     compute_risk_budget_used,
     compute_stress_loss,
-    estimate_target_gap,
     growth_pace,
     should_block_for_data_quality,
 )
@@ -238,30 +237,6 @@ class TestCoveredCallIntent(unittest.TestCase):
             avg_cost=110,
         )
         self.assertEqual(intent, "income")
-
-
-class TestEstimateTargetGap(unittest.TestCase):
-    """Target gap contribution is positive when shortfall exists."""
-
-    def test_shortfall_positive(self):
-        gap = estimate_target_gap(
-            account_value=80000,
-            target_multiple=2.0,
-            current_premium_income=200,
-            projected_months=12,
-        )
-        # target=160k, projected=80k+2.4k=82.4k => gap=77.6k
-        self.assertGreater(gap, 0)
-
-    def test_on_track_zero(self):
-        gap = estimate_target_gap(
-            account_value=80000,
-            target_multiple=2.0,
-            current_premium_income=7000,
-            projected_months=12,
-        )
-        # target=160k, projected=80k+84k=164k => no gap
-        self.assertEqual(gap, 0.0)
 
 
 # ---------------------------------------------------------------------------

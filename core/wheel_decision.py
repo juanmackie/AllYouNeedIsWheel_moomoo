@@ -108,7 +108,7 @@ class WheelDecision:
 
     # -- Roll / hold / close signals (open positions) -----------------------
     roll_pressure: float = 0.0  # 0-100: urgency to roll
-    exit_verdict: str = ""  # HOLD | TAKE_PROFIT | ROLL | ROTATE | CLOSE (exit playbook)
+    exit_verdict: str = ""  # HOLD | TAKE_PROFIT | ROLL | CLOSE (exit playbook)
     exit_reasons: list[str] = field(default_factory=list)  # ranked reasons for the verdict
     exit_reason_codes: list[str] = field(default_factory=list)
     roll_target: Optional[dict] = None  # fresh, eligible same-underlying replacement contract

@@ -215,6 +215,13 @@ code { font-family: var(--ft-font-mono); font-size: 0.9em; background: var(--ft-
   color: var(--ft-ink);
 }
 
+/* Exit actions on held legs outrank the routine cards: a stop-loss CLOSE reads as urgent,
+   a ROLL/TAKE_PROFIT as an act-today edge. Colour is paired with the verdict text, never alone. */
+.next-action-card[data-verdict="CLOSE"] { border-left: 4px solid var(--ft-signal); background: var(--ft-signal-soft); }
+.next-action-card[data-verdict="ROLL"],
+.next-action-card[data-verdict="ROTATE"],
+.next-action-card[data-verdict="TAKE_PROFIT"] { border-left: 4px solid var(--ft-warn); background: var(--ft-warn-soft); }
+
 /* ── 6. SECTION HEADER (01 · CAPITAL) ────────────────────────── */
 .ft-section {
   margin-top: 48px;
@@ -830,22 +837,9 @@ code { font-family: var(--ft-font-mono); font-size: 0.9em; background: var(--ft-
   .col-md-4, .col-md-6, .col-md-12, .col-lg-4, .col-lg-6 { flex: 0 0 100%; max-width: 100%; }
 }
 
-/* Help/collapse panel (options table) */
+/* Collapse shims */
 .collapse:not(.show) { display: none; }
 .collapse.show { display: block; }
-.market-help-panel {
-  padding: 20px;
-  background: var(--ft-rule-softer);
-  border: 1px solid var(--ft-rule-soft);
-  margin: 16px 0;
-}
-.market-help-panel h3 {
-  font-family: var(--ft-font-display);
-  font-size: 16px; font-weight: 600;
-  margin-bottom: 8px;
-}
-.market-help-list { padding-left: 0; list-style: none; }
-.market-help-list li { padding: 4px 0; }
 
 /* ── 19. TOOLTIP (Bootstrap JS API) ────────────────────────── */
 .tooltip {

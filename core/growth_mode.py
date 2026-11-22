@@ -151,18 +151,6 @@ def growth_pace(history: list[dict], target_multiple: float = 5.0, baseline: dic
     }
 
 
-def estimate_target_gap(
-    account_value: float, target_multiple: float, current_premium_income: float, projected_months: int = 12
-) -> float:
-    """
-    Estimate gap between projected income and the target account value.
-    Returns the shortfall (positive = shortfall, 0 = on track).
-    """
-    target_value = account_value * target_multiple
-    projected_growth = account_value + current_premium_income * projected_months
-    return max(0.0, target_value - projected_growth)
-
-
 def compute_stress_loss(
     premium_per_contract: float,
     abs_delta: float,

@@ -21,11 +21,14 @@ rank is gross premium, not expected profit.
 
 ## Driving it with the control
 
-Not yet driven. Planned drive: boot the app via `tests/e2e/fixture_server.py`,
-open the Outcomes section (HTML markers from `frontend/`), and assert:
-`unknown` appears for an unmeasured total and no gross-yield card carries a
-profit color. Add the drive to `verification/run.sh` behind a stage flag once
-the selectors are pinned.
+Driven in the browser by `tests/e2e/return-labels.spec.js` (run
+`npm run test:e2e -- tests/e2e/return-labels.spec.js`), at 320 px and 1440 px:
+with no flow-adjusted evidence the growth badge reads `PERFORMANCE UNKNOWN` and
+`#growth-investment` reads `unknown`; a failed history read reads
+`HISTORY UNAVAILABLE` with an em dash, never zero; the Outcomes totals show
+basis points per capital-day with the "not total portfolio return" and "not
+lifetime performance totals" notes. The curl-based `run.sh` has no browser, so
+this lives in the Playwright suite; run both before claiming completion.
 
 ## Gotchas
 
