@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 
 from db.database import OptionsDatabase
 from db.schema import create_tables, migrate_database
-from db.sqlite_pool import close_connection_pool
+from db.sqlite_pool import close_connection_pool, pooled_connection
 from db.trade_events_repository import TradeEventsRepository
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1262,6 +1262,38 @@ class TestIvHistoryStrikeMigration(unittest.TestCase):
         self.db.close()
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["strike"], 148.0)
+
+
+class TestSQLitePoolTempStore(unittest.TestCase):
+    """Pooled SQLite connections keep temp storage in memory for WAL writes."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.db_path = os.path.join(self.temp_dir, "test_pool_temp_store.db")
+
+    def tearDown(self):
+        close_connection_pool(self.db_path)
+
+    def test_pooled_connections_use_memory_temp_store_for_wal_retention_cleanup(self):
+        """Regression: WAL-mode retention DELETE must not depend on an OS temp directory."""
+        db = OptionsDatabase(self.db_path)
+        with pooled_connection(self.db_path) as conn:
+            self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0].lower(), "wal")
+            self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            self.assertEqual(conn.execute("PRAGMA temp_store").fetchone()[0], 2)
+            conn.execute(
+                "INSERT INTO option_contracts (symbol, market_date, window_start, window_end, contracts_json, fetched_at) "
+                "VALUES ('AAPL', '2020-01-02', '2020-01-02', '2020-02-02', '[]', '2020-01-02 00:00:00')"
+            )
+            conn.execute(
+                "INSERT INTO option_chain_snapshots (ticker, expiration, right, stock_price, chain_json, source, as_of) "
+                "VALUES ('AAPL', '2020-02-02', 'PUT', 150.0, '{}', 'broker', '2020-01-02 00:00:00')"
+            )
+            conn.commit()
+        deleted = db.prune_retained_data()
+        db.close()
+        self.assertEqual(deleted["option_contracts"], 1)
+        self.assertEqual(deleted["option_chain_snapshots"], 1)
 
 
 if __name__ == "__main__":

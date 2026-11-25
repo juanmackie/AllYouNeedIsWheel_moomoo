@@ -32,6 +32,7 @@ _RATE_LIMIT_STORE_PATH = Path(__file__).resolve().parents[2] / "_tmp" / "route_r
 def _clear_rate_limit_store() -> None:
     try:
         with sqlite3.connect(str(_RATE_LIMIT_STORE_PATH), timeout=5) as conn:
+            conn.execute("PRAGMA temp_store=MEMORY")
             conn.execute("DELETE FROM route_rate_limits")
             conn.commit()
     except sqlite3.Error:
@@ -44,6 +45,7 @@ def _ensure_rate_limit_store() -> None:
         with sqlite3.connect(str(_RATE_LIMIT_STORE_PATH), timeout=5) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA busy_timeout=3000")
+            conn.execute("PRAGMA temp_store=MEMORY")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS route_rate_limits (
@@ -116,6 +118,7 @@ def enforce_route_rate_limit(
             with sqlite3.connect(str(_RATE_LIMIT_STORE_PATH), timeout=5, isolation_level=None) as conn:
                 conn.execute("PRAGMA journal_mode=WAL")
                 conn.execute("PRAGMA busy_timeout=3000")
+                conn.execute("PRAGMA temp_store=MEMORY")
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute("DELETE FROM route_rate_limits WHERE ts < ?", (cutoff,))
 

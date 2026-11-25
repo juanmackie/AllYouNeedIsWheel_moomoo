@@ -15,7 +15,7 @@
 - `portfolio_snapshots_repository.py` owns one-snapshot-per-run equity history (`portfolio_snapshots`, schema v7); rows join to `run_metadata` via `run_id` and feed `/api/portfolio/history` plus position-diff trade-event inference.
 - `fills_repository.py` owns broker-verified outcome evidence (`option_fills`, `account_cash_flows`, schema v10): fills are keyed by the broker deal id (`fill_id UNIQUE`) for idempotent re-ingest, cash flows by `cashflow_id`; all rows are scoped by `env`/`account_id` via the shared `_identity_where` convention. `fees` is NULL until the order-level fee query resolves it — unknown fees are distinct from zero fees. `database.py::get_cash_flow_coverage` / `set_cash_flow_coverage` keep the contiguous cash-flow backfill span (`earliest`/`latest` clearing dates) per opaque identity in the settings table, next to the fill coverage.
 - `database.py::get_run_snapshots` is the read-only outcome-history view over `run_metadata` (newest first, identity-scoped); run snapshots are publish-once immutable, so historical recommendations are never relabeled.
-- `sqlite_pool.py` owns pooled connection behavior.
+- `sqlite_pool.py` owns pooled connection behavior (WAL mode, `busy_timeout`, `foreign_keys`, and `temp_store=MEMORY` so an unwritable OS temp directory cannot block WAL statement journals).
 - The `scan_ledger` table is retired: nothing writes it (its API and writers were removed 2026-11-23); schema creation and retention are unchanged so existing databases open as before.
 
 ## Local Contracts

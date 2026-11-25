@@ -28,6 +28,7 @@ class SQLiteConnectionPool:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=3000")
         conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA temp_store=MEMORY")
         self._created += 1
         logger.debug("Created pooled SQLite connection for %s", self.db_path)
         return conn
