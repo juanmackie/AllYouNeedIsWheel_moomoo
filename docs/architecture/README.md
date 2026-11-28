@@ -212,4 +212,13 @@ Shared HTTP response shapes and source-policy metadata for broker-authoritative 
 - **Focused tests:** `tests/test_response_consistency.py`
 - **Verify:** `uv run python scripts/ci_pytest.py tests/test_response_consistency.py -q`
 
+### `order-execution`
+
+Isolated opt-in wheel order execution: SQLite order ledger, kill switch, SIMULATE-first Moomoo order adapter, risk-gated engine, bounded US-RTH daemon, and operator CLI.
+
+- **Owned modules:** `execution/__init__.py`, `execution/ledger.py`, `execution/broker.py`, `execution/probe.py`, `execution/engine.py`, `execution/daemon.py`, `run_execution.py`
+- **Entry points:** `python run_execution.py --once`, `python run_execution.py --loop`, `python -m execution.probe`, `execution.engine.ExecutionEngine`, `execution.daemon.ExecutionDaemon`
+- **Focused tests:** `tests/test_execution_ledger.py`, `tests/test_execution_broker.py`, `tests/test_execution_engine.py`, `tests/test_execution_daemon.py`, `tests/test_no_execution_surface.py`
+- **Verify:** `uv run python scripts/ci_pytest.py tests/test_execution_ledger.py tests/test_execution_broker.py tests/test_execution_engine.py tests/test_execution_daemon.py tests/test_no_execution_surface.py -q`
+
 <!-- capability-map:end -->

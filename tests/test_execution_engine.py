@@ -94,7 +94,7 @@ class FakeBroker:
     def modify_limit_order(self, order_id: str, *, qty: int, limit_price: float) -> OrderSubmitResult:
         raise AssertionError("the engine must never modify an order")
 
-    def cancel_order(self, order_id: str) -> OrderSubmitResult:
+    def cancel_limit_order(self, order_id: str) -> OrderSubmitResult:
         raise AssertionError("the engine must never cancel a single order")
 
     def cancel_all_orders(self) -> OrderSubmitResult:

@@ -24,8 +24,6 @@ Free-tier OpenD API rate limits. The fix is scoping scans to your watchlist (not
 
 ## Out of Scope
 
-- Background alerts and push notifications
-- Autonomous order placement or execution
 - Broad market scans beyond watchlist
 - Fundamental analysis
 - Real-time streaming data
@@ -33,6 +31,10 @@ Free-tier OpenD API rate limits. The fix is scoping scans to your watchlist (not
 - FRED macro regime detection
 - LLM trade advisor
 - Anything that requires a paid data tier or additional API subscriptions
+
+## Isolated Opt-In Execution (Updated 2026-11-28)
+
+Because US regular trading hours run overnight in Australia, owner-authorized opt-in execution lives in the isolated `execution/` package and standalone `run_execution.py` daemon, leaving the Flask dashboard and scanner structurally read-only. Defaults are `SIMULATE`, `dry_run=True`, `exits_only`, and US RTH only; `REAL` requires explicit dual opt-in, configured `account_id`, runtime PIN entry, and prior `SIMULATE` probe/soak verification.
 
 ## Ranking Axis
 

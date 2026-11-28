@@ -1,6 +1,12 @@
-"""Execution ledger package: record-only bookkeeping for manual order tickets.
+"""Isolated opt-in wheel execution package.
 
-Import has no side effects beyond defining names; no database is opened.
+Provides durable order bookkeeping (``execution.ledger``), the sole order-capable
+Moomoo adapter (``execution.broker``), the SIMULATE-only probe (``execution.probe``),
+the risk-gated execution engine (``execution.engine``), and the bounded US-RTH
+daemon (``execution.daemon``).
+
+Import has no side effects beyond defining ledger names; no database, broker SDK,
+or thread is opened on package import.
 """
 
 from .ledger import (

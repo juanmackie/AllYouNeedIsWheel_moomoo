@@ -355,7 +355,7 @@ def test_dry_run_never_calls_order_or_unlock_members():
     results = [
         broker.place_limit_order(req),
         broker.modify_limit_order("A1", qty=1, limit_price=0.02),
-        broker.cancel_order("A1"),
+        broker.cancel_limit_order("A1"),
         broker.cancel_all_orders(),
         broker.place_combo_limit_order(combo),
     ]
@@ -465,7 +465,7 @@ def test_simulate_modify_order_uses_normal_op():
 def test_simulate_cancel_order_uses_cancel_op():
     ctx = FakeTradeContext(accounts=[account("1001")])
     broker = connected_broker(ctx)
-    result = broker.cancel_order("A1")
+    result = broker.cancel_limit_order("A1")
 
     assert result.ok is True
     assert result.status == "CANCELLED"
@@ -630,7 +630,7 @@ def test_real_unlock_happens_once_before_first_submit():
     broker = _real_broker(ctx)
     assert broker.connect() is True
 
-    assert broker.cancel_order("A1").ok is True
+    assert broker.cancel_limit_order("A1").ok is True
     assert broker.cancel_all_orders().ok is True
 
     assert ctx.names().count("unlock_trade") == 1

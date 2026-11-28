@@ -25,6 +25,21 @@
       "from": "api.services",
       "to": "api.routes",
       "reason": "routes depend on services, never the reverse"
+    },
+    {
+      "from": "core",
+      "to": "execution",
+      "reason": "core stays structurally read-only and never depends on order execution"
+    },
+    {
+      "from": "db",
+      "to": "execution",
+      "reason": "repositories stay storage-only and never depend on order execution"
+    },
+    {
+      "from": "api",
+      "to": "execution",
+      "reason": "the web dashboard and scan API stay structurally read-only and never import order execution"
     }
   ],
   "budgets": {
@@ -341,6 +356,33 @@
       ],
       "tests": [
         "tests/test_response_consistency.py"
+      ]
+    },
+    {
+      "id": "order-execution",
+      "summary": "Isolated opt-in wheel order execution: SQLite order ledger, kill switch, SIMULATE-first Moomoo order adapter, risk-gated engine, bounded US-RTH daemon, and operator CLI.",
+      "entry_points": [
+        "python run_execution.py --once",
+        "python run_execution.py --loop",
+        "python -m execution.probe",
+        "execution.engine.ExecutionEngine",
+        "execution.daemon.ExecutionDaemon"
+      ],
+      "owns": [
+        "execution/__init__.py",
+        "execution/ledger.py",
+        "execution/broker.py",
+        "execution/probe.py",
+        "execution/engine.py",
+        "execution/daemon.py",
+        "run_execution.py"
+      ],
+      "tests": [
+        "tests/test_execution_ledger.py",
+        "tests/test_execution_broker.py",
+        "tests/test_execution_engine.py",
+        "tests/test_execution_daemon.py",
+        "tests/test_no_execution_surface.py"
       ]
     }
   ]

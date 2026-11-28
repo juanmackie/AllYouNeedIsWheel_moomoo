@@ -194,7 +194,7 @@ class ExecutionBrokerProtocol(Protocol):
 
     def modify_limit_order(self, order_id: str, *, qty: int, limit_price: float) -> OrderSubmitResult: ...
 
-    def cancel_order(self, order_id: str) -> OrderSubmitResult: ...
+    def cancel_limit_order(self, order_id: str) -> OrderSubmitResult: ...
 
     def cancel_all_orders(self) -> OrderSubmitResult: ...
 
@@ -527,7 +527,7 @@ class MoomooExecutionBroker:
         secret = self._unlock_for_submit()
         return self._modify(ModifyOrderOp.NORMAL, requested, qty, price, STATUS_WORKING, "modify_order", secret)
 
-    def cancel_order(self, order_id: str) -> OrderSubmitResult:
+    def cancel_limit_order(self, order_id: str) -> OrderSubmitResult:
         requested = str(order_id or "").strip()
         if not requested:
             raise ValueError("order_id must be a non-empty string")
@@ -535,7 +535,7 @@ class MoomooExecutionBroker:
             return _dry_run_result()
         self._require_context()
         secret = self._unlock_for_submit()
-        return self._modify(ModifyOrderOp.CANCEL, requested, 0, 0, STATUS_CANCELLED, "cancel_order", secret)
+        return self._modify(ModifyOrderOp.CANCEL, requested, 0, 0, STATUS_CANCELLED, "cancel_limit_order", secret)
 
     def _modify(
         self,

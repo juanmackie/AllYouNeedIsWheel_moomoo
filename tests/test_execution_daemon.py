@@ -126,7 +126,7 @@ class FakeExecutionBroker:
     def modify_limit_order(self, order_id: str, *, qty: int, limit_price: float) -> OrderSubmitResult:
         raise AssertionError("the daemon must never modify an order")
 
-    def cancel_order(self, order_id: str) -> OrderSubmitResult:
+    def cancel_limit_order(self, order_id: str) -> OrderSubmitResult:
         raise AssertionError("the daemon must never cancel a single order")
 
     def cancel_all_orders(self) -> OrderSubmitResult:
@@ -885,3 +885,70 @@ def test_real_engine_cycle_submits_a_dry_run_close_through_the_daemon(ledger):
     assert report.submitted == 1 and report.errors == 0
     assert report.outcomes[0].status == "submitted"
     assert [row.state for row in ledger.list_recent_orders(ENV, ACCOUNT)] == ["WORKING"]
+
+
+def test_fetchers_compute_cash_available_for_csp_from_portfolio():
+    conn = fake_open_d()
+    conn.get_portfolio = lambda: {
+        "available_cash": 40_000.0,
+        "available_cash_source": "us_cash",
+        "positions": {
+            "US.AAPL261120P00150000": {
+                "shares": -1,
+                "security_type": "OPT",
+                "option_type": "PUT",
+                "expiration": PUT_EXP,
+                "strike": 150.0,
+            }
+        },
+    }
+    _, fetch_positions = run_execution.build_quote_and_position_fetchers(conn)
+    assert fetch_positions()["cash_available_for_csp"] == 25_000.0
+
+    conn.get_portfolio = lambda: {
+        "available_cash": 30_000.0,
+        "available_cash_source": "usd_net_cash_power",
+        "positions": {
+            "US.AAPL261120P00150000": {
+                "shares": -1,
+                "security_type": "OPT",
+                "option_type": "PUT",
+                "expiration": PUT_EXP,
+                "strike": 150.0,
+            }
+        },
+    }
+    _, fetch_positions_net = run_execution.build_quote_and_position_fetchers(conn)
+    assert fetch_positions_net()["cash_available_for_csp"] == 30_000.0
+
+
+def test_loop_enables_auto_refresh_by_default_and_uses_resolved_account(
+    tmp_path, capsys, monkeypatch, once_environment
+):
+    FakeExecutionBroker.instances = []
+    seen_contexts = []
+    monkeypatch.setattr(
+        run_execution,
+        "_build_refresh_provider",
+        lambda ctx: seen_contexts.append(dict(ctx)) or (lambda: None),
+    )
+    code = run_execution.main(
+        [
+            "--loop",
+            "--max-cycles",
+            "1",
+            "--interval-sec",
+            "30",
+            "--ledger-path",
+            str(tmp_path / "loop.db"),
+            "--lock-path",
+            str(tmp_path / "loop.lock"),
+            "--account-id",
+            ACCOUNT,
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 0, captured.err
+    assert len(seen_contexts) == 1 and seen_contexts[0]["account_id"] == ACCOUNT
+    reports = json.loads(captured.out)
+    assert len(reports) == 1 and reports[0]["submitted"] == 1

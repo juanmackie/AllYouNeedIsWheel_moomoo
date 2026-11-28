@@ -25,8 +25,16 @@ SCAN_PATHS = [
 EXCLUDED_DIRS = {"__pycache__"}
 
 
-def _iter_source_files():
-    for path in SCAN_PATHS:
+EXECUTION_ISOLATION_PATHS = [
+    REPO_ROOT / "execution",
+    REPO_ROOT / "run_execution.py",
+]
+SOLE_EXECUTION_ADAPTER = (REPO_ROOT / "execution" / "broker.py").resolve()
+EXECUTION_FORBIDDEN = tuple(dict.fromkeys((*FORBIDDEN_SDK_MEMBERS, "cancel_all_order")))
+
+
+def _iter_files(roots):
+    for path in roots:
         if path.is_file() and path.suffix == ".py":
             yield path
         elif path.is_dir():
@@ -35,9 +43,15 @@ def _iter_source_files():
                     yield py
 
 
-def _scan_for_forbidden():
+def _iter_source_files():
+    yield from _iter_files(SCAN_PATHS)
+
+
+def _scan_for_forbidden(roots=None, *, allow_file: Path | None = None, members=FORBIDDEN_SDK_MEMBERS):
     findings = []
-    for path in _iter_source_files():
+    for path in _iter_files(roots or SCAN_PATHS):
+        if allow_file is not None and path.resolve() == allow_file:
+            continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         except SyntaxError as exc:
@@ -46,13 +60,13 @@ def _scan_for_forbidden():
 
         for node in ast.walk(tree):
             # Attribute access: ctx.place_order(...) or any member mention
-            if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_SDK_MEMBERS:
+            if isinstance(node, ast.Attribute) and node.attr in members:
                 findings.append(f"{path}:{node.lineno}: member access .{node.attr}")
             # Imported names: from moomoo import place_order / import alias
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 for alias in node.names:
                     imported = alias.name.split(".")[-1]
-                    if imported in FORBIDDEN_SDK_MEMBERS:
+                    if imported in members:
                         findings.append(f"{path}:{node.lineno}: import of {alias.name}")
     return findings
 
@@ -61,6 +75,19 @@ class TestNoExecutionSurface(unittest.TestCase):
     def test_runtime_source_has_no_forbidden_member_calls(self):
         findings = _scan_for_forbidden()
         self.assertEqual(findings, [], "order/unlock surface found in runtime source:\n" + "\n".join(findings))
+
+    def test_execution_sdk_calls_are_confined_to_execution_broker(self):
+        findings = _scan_for_forbidden(
+            EXECUTION_ISOLATION_PATHS,
+            allow_file=SOLE_EXECUTION_ADAPTER,
+            members=EXECUTION_FORBIDDEN,
+        )
+        self.assertEqual(
+            findings,
+            [],
+            "order/unlock SDK surface leaked outside execution/broker.py:\n" + "\n".join(findings),
+        )
+        self.assertTrue(SOLE_EXECUTION_ADAPTER.is_file())
 
     def test_forbidden_members_are_defined(self):
         # Sanity: the forbidden list is non-empty and the scan actually

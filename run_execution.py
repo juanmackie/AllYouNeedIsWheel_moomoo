@@ -110,6 +110,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--allow-tickers", default="", help="Comma-separated open-candidate allowlist")
     parser.add_argument("--enable-combo-rolls", action="store_true", help="Allow combo-order rolls")
     parser.add_argument(
+        "--auto-refresh",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Refresh stale/missing snapshots during RTH via WheelRunner (default: on for --loop, off for --once)",
+    )
+    parser.add_argument(
         "--no-rth-check",
         action="store_true",
         help="Skip the US regular session gate (refused in REAL mode)",
@@ -214,6 +220,34 @@ def _position_row(code: str, row: dict) -> dict:
     return payload
 
 
+_BROKER_NET_CASH_SOURCES = frozenset(
+    {"usd_net_cash_power", "us_avl_withdrawal_cash", "avl_withdrawal_cash", "available_funds"}
+)
+
+
+def _cash_available_for_csp(account: dict, rows: list[dict]) -> float | None:
+    """Compute conservative free cash for CSP opens from a Moomoo portfolio payload."""
+    cash = None
+    for field in ("available_cash", "cash_balance", "cash_available", "cash"):
+        value = safe_float(account.get(field), None)
+        if value is not None:
+            cash = float(value)
+            break
+    if cash is None:
+        return None
+    source = str(account.get("available_cash_source") or "").strip()
+    if source in _BROKER_NET_CASH_SOURCES:
+        return max(0.0, cash)
+    reserved = sum(
+        abs(safe_float(row.get("position"), 0.0) or 0.0) * (safe_float(row.get("strike"), 0.0) or 0.0) * 100.0
+        for row in rows
+        if str(row.get("security_type") or "").upper() == "OPT"
+        and str(row.get("option_type") or "").upper() in ("PUT", "P")
+        and (safe_float(row.get("position"), 0.0) or 0.0) < 0
+    )
+    return max(0.0, cash - reserved)
+
+
 def build_quote_and_position_fetchers(conn):
     """OpenD read-only ``fetch_quote``/``fetch_positions`` for ``ExecutionEngine``.
 
@@ -225,7 +259,12 @@ def build_quote_and_position_fetchers(conn):
     def fetch_positions() -> dict:
         account = conn.get_portfolio() or {}
         positions = account.get("positions") or {}
-        return {"positions": [_position_row(code, row or {}) for code, row in positions.items()]}
+        rows = [_position_row(code, row or {}) for code, row in positions.items()]
+        payload: dict = {"positions": rows}
+        cash_for_csp = _cash_available_for_csp(account, rows)
+        if cash_for_csp is not None:
+            payload["cash_available_for_csp"] = cash_for_csp
+        return payload
 
     def fetch_quote(*, ticker, expiration, right, strike) -> dict:
         try:
@@ -264,7 +303,30 @@ def _snapshot_provider(context: dict):
     def provider() -> dict | None:
         return database.get_latest_snapshot(env=env, account_id=opaque)
 
+    provider._database = database  # type: ignore[attr-defined]
     return provider
+
+
+def _build_refresh_provider(context: dict):
+    """Build a lazy read-only WheelRunner refresher aligned with ``context``."""
+
+    def refresh() -> None:
+        from api import get_service
+        from app import create_application
+
+        os.environ["MOOMOO_OPEND_HOST"] = str(context["host"])
+        os.environ["MOOMOO_OPEND_PORT"] = str(context["port"])
+        os.environ["MOOMOO_PORTFOLIO_ENV"] = str(context["env"])
+        os.environ["MOOMOO_SECURITY_FIRM"] = str(context["security_firm"])
+        if context.get("account_id"):
+            os.environ["MOOMOO_ACCOUNT_ID"] = str(context["account_id"])
+        flask_app = create_application()
+        flask_app.config["connection_config"]["db_path"] = context["db_path"]
+        with flask_app.app_context():
+            runner = get_service("wheel_runner")
+            runner.refresh()
+
+    return refresh
 
 
 # --------------------------------------------------------------------------- #
@@ -430,8 +492,17 @@ def _cmd_run(args: argparse.Namespace, context: dict) -> int:
         return _fail(f"execution refused: {exc}")
     if not broker.connect():
         return _fail(f"broker connect failed: {getattr(broker, 'last_error', None) or 'unknown error'}", 1)
+    context = dict(context)
+    if getattr(broker, "account_id", ""):
+        context["account_id"] = str(broker.account_id)
+    conn = None
+    snapshot_provider = None
     try:
-        fetch_quote, fetch_positions = build_quote_and_position_fetchers(_connection(context))
+        conn = _connection(context)
+        fetch_quote, fetch_positions = build_quote_and_position_fetchers(conn)
+        snapshot_provider = _snapshot_provider(context)
+        auto_refresh = args.auto_refresh if args.auto_refresh is not None else bool(args.loop)
+        refresh_provider = _build_refresh_provider(context) if auto_refresh else None
         engine = ExecutionEngine(
             broker=broker,
             ledger=_ledger(context),
@@ -441,8 +512,8 @@ def _cmd_run(args: argparse.Namespace, context: dict) -> int:
         )
         daemon = ExecutionDaemon(
             engine=engine,
-            snapshot_provider=_snapshot_provider(context),
-            refresh_provider=None,
+            snapshot_provider=snapshot_provider,
+            refresh_provider=refresh_provider,
             lock_path=context["lock_path"],
             webhook_url=args.webhook_url,
             interval_sec=args.interval_sec,
@@ -461,6 +532,13 @@ def _cmd_run(args: argparse.Namespace, context: dict) -> int:
         _print([report.to_dict() for report in reports])
         return 1 if any(report.status == "error" for report in reports) else 0
     finally:
+        close_conn = getattr(conn, "close", None)
+        if callable(close_conn):
+            close_conn()
+        database = getattr(snapshot_provider, "_database", None)
+        close_db = getattr(database, "close", None)
+        if callable(close_db):
+            close_db()
         broker.close()
 
 
@@ -486,6 +564,9 @@ def _selected_action(args: argparse.Namespace) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     """Run one operator action; return the process exit code."""
+    from dotenv import load_dotenv
+
+    load_dotenv()
     parser = build_parser()
     args = parser.parse_args(argv)
     refusal = guard_arguments(args)

@@ -61,11 +61,11 @@ def _cancel_test_order(
     ok = False
     if order_id:
         try:
-            result = broker.cancel_order(order_id)
+            result = broker.cancel_limit_order(order_id)
             ok = bool(result.ok)
             detail = _submit_detail(result)
         except Exception as exc:
-            detail = f"cancel_order error: {exc}"
+            detail = f"cancel_limit_order error: {exc}"
     if not ok:
         try:
             fallback = broker.cancel_all_orders()
