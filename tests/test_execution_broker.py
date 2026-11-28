@@ -43,7 +43,9 @@ ORDER_COLUMNS = [
     "updated_time",
 ]
 SAMPLE_CODE = "US.AAPL260918P150000"
-REAL_PIN = "987654"
+# Synthetic trade PIN for the scrub assertions below. Never a real credential:
+# production reads the PIN from MOOMOO_TRADE_PIN_FILE or getpass, and has no default.
+SAMPLE_PIN = "135791"
 
 
 # --------------------------------------------------------------------------- #
@@ -332,7 +334,7 @@ def test_real_resolves_configured_account_not_first():
         allow_real=True,
         confirm_real=True,
         dry_run=False,
-        pin_provider=lambda: REAL_PIN,
+        pin_provider=lambda: SAMPLE_PIN,
     )
     assert broker.connect() is True
     assert broker.account_id == "9002"
@@ -586,7 +588,7 @@ def _real_broker(ctx, **kwargs):
         account_id="5001",
         allow_real=True,
         confirm_real=True,
-        pin_provider=lambda: REAL_PIN,
+        pin_provider=lambda: SAMPLE_PIN,
         **kwargs,
     )
 
@@ -594,7 +596,7 @@ def _real_broker(ctx, **kwargs):
 def test_real_unlock_failure_scrubs_pin():
     ctx = FakeTradeContext(
         accounts=[account("5001", "REAL")],
-        unlock_response=(RET_ERROR, f"unlock failed for password {REAL_PIN}"),
+        unlock_response=(RET_ERROR, f"unlock failed for password {SAMPLE_PIN}"),
     )
     broker = _real_broker(ctx)
     assert broker.connect() is True
@@ -603,7 +605,7 @@ def test_real_unlock_failure_scrubs_pin():
         broker.place_limit_order(OrderRequest(SAMPLE_CODE, "BUY", 1, 0.01))
 
     message = str(excinfo.value)
-    assert REAL_PIN not in message
+    assert SAMPLE_PIN not in message
     assert "***" in message
     assert "place_order" not in ctx.names()
 
@@ -611,7 +613,7 @@ def test_real_unlock_failure_scrubs_pin():
 def test_real_submit_error_scrubs_pin_and_pin_is_never_stored():
     ctx = FakeTradeContext(
         accounts=[account("5001", "REAL")],
-        overrides={"place_order": lambda **_: (RET_ERROR, f"rejected: pin={REAL_PIN}")},
+        overrides={"place_order": lambda **_: (RET_ERROR, f"rejected: pin={SAMPLE_PIN}")},
     )
     broker = _real_broker(ctx)
     assert broker.connect() is True
@@ -620,12 +622,12 @@ def test_real_submit_error_scrubs_pin_and_pin_is_never_stored():
     result = broker.place_limit_order(OrderRequest(SAMPLE_CODE, "BUY", 1, 0.01))
 
     assert result.ok is False
-    assert REAL_PIN not in (result.error or "")
+    assert SAMPLE_PIN not in (result.error or "")
     assert "***" in (result.error or "")
     _, _, unlock_kwargs = ctx.last("unlock_trade")
-    assert unlock_kwargs == {"password": REAL_PIN}
+    assert unlock_kwargs == {"password": SAMPLE_PIN}
     for value in vars(broker).values():
-        assert REAL_PIN not in str(value)
+        assert SAMPLE_PIN not in str(value)
 
 
 def test_real_unlock_happens_once_before_first_submit():
