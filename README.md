@@ -158,10 +158,12 @@ Key pieces:
 
 ## Prerequisites
 
-- Windows 10/11 (loopback-only single process; no Docker needed)
-- Python 3.11+ and [uv](https://docs.astral.sh/uv/) (locked environment)
-- Node.js 20.19+ / 22.12+ (frontend tests only)
-- Moomoo OpenD running and logged in
+- **Windows local run (recommended for desktop)**: Windows 10/11, Python 3.11+ and [uv](https://docs.astral.sh/uv/), Node.js 20.19+ / 22.12+ (frontend tests only), Moomoo OpenD running and logged in locally.
+- **TrueNAS / Linux container deployment**: Docker Compose with Tailscale sidecar and containerized OpenD — see [docs/truenas-deployment.md](docs/truenas-deployment.md) and [compose.yaml](compose.yaml).
+
+## Quick start (TrueNAS / Linux container)
+
+See [docs/truenas-deployment.md](docs/truenas-deployment.md) for the full TrueNAS Custom App + Tailscale Serve setup (`compose.yaml`, in-container OpenD 2FA persistence, read-only execution monitor on `:8443`, and webhook heartbeats).
 
 ## Quick start (Windows)
 
@@ -195,7 +197,11 @@ fallback evidence stays planning and review-only.
 | `MOOMOO_OPEND_HOST` / `PORT` | `127.0.0.1` / `11111` | OpenD connection |
 | `MOOMOO_PORTFOLIO_ENV` | `SIMULATE` | `REAL` or `SIMULATE` (read-only view of the paper account) |
 | `MOOMOO_ACCOUNT_ID` | — | Explicit account id; REQUIRED for REAL |
-| `PORT` | `8000` | App port (loopback only) |
+| `PORT` | `8000` | App port (`127.0.0.1` loopback by default) |
+| `WHEEL_BIND_HOST` | `127.0.0.1` | Bind host (`0.0.0.0` fails closed without `WHEEL_AUTH_TOKEN`) |
+| `WHEEL_AUTH_TOKEN` | — | HTTP Basic/Bearer secret required for non-loopback or `WHEEL_TRUSTED_HOSTS` access |
+| `WHEEL_TRUSTED_HOSTS` | — | Comma-separated trusted `Host`/`Origin` names (e.g. `ayniwheel.your-tailnet.ts.net`) |
+| `WHEEL_DB_PATH` | `options.db` | Override SQLite database path (e.g. `/data/options.db` in containers) |
 | `CONNECTION_CONFIG` | `connection.json` | Config file |
 | `WATCHLIST` | — | Legacy static tickers (merged as the `config` source) |
 | `MOOMOO_WATCHLIST_GROUP` | `My Watchlist` | Named Moomoo group (merged as the `moomoo` source) |
@@ -230,7 +236,9 @@ fresh-clone import smoke.
 ## Out of scope (removed in consolidation)
 
 Directional long options, spreads, LLM advisory, social/catalyst scans,
-FRED/macro, TradingView dynamic screening, background notifications,
-autonomous execution, Docker/multi-worker serving. The archived donor
+FRED/macro, TradingView dynamic screening, multi-worker web serving. Opt-in
+automated execution (`execution/` + `run_execution.py` + `execution/monitor.py`)
+and the TrueNAS/Tailscale Compose stack (`compose.yaml`, `docs/truenas-deployment.md`)
+remain strictly isolated from the read-only web dashboard. The archived donor
 `Moomoo Signal v2` and research repos `Swingtrade-Signals` / `PEAD Options`
 are preserved read-only; see the migration ledger in `docs/migration-ledger.md`.

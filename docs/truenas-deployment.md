@@ -1,15 +1,16 @@
 # TrueNAS Linux Custom App Deployment (Tailscale + In-Container OpenD)
 
-This stack runs **Tailscale Serve**, **Moomoo OpenD**, the **read-only Wheel Dashboard (`web`)**, the **execution daemon (`exec-daemon`)**, and the **read-only Execution Monitor (`monitor`)** in one shared-loopback Docker Compose pod.
+This stack runs **Tailscale Serve**, **Moomoo OpenD**, the **read-only Wheel Dashboard (`web`)**, the **execution daemon (`exec-daemon`)**, and the **read-only Execution Monitor (`monitor`)** in one shared-loopback Docker Compose pod (`compose.yaml`).
 
 ## Security & Network Topology
 
 - `tailscale` owns the pod network namespace (`network_mode: "service:tailscale"` on every service) with **zero host ports exposed on your TrueNAS LAN**.
 - `docker/tailscale/serve.json` terminates Tailscale HTTPS and proxies:
-  - `https://<TS_HOSTNAME>.<your-tailnet>.ts.net` (`:443`) -> `http://127.0.0.1:8000` (Dashboard)
+  - `https://<TS_HOSTNAME>.<your-tailnet>.ts.net` (`:443`) -> `http://127.0.0.1:8000` (Wheel Dashboard)
   - `https://<TS_HOSTNAME>.<your-tailnet>.ts.net:8443` -> `http://127.0.0.1:8001` (Execution Monitor)
 - `opend`, `web`, and `monitor` bind **strictly to `127.0.0.1`** inside the pod. OpenD (`11111`) is never published to either the LAN or the Tailnet.
-- `WHEEL_TRUSTED_HOSTS` + `WHEEL_AUTH_TOKEN` validate `Host`/`Origin` headers and require HTTP Basic/Bearer authentication for Tailscale HTTPS access (`GET /health` remains unauthenticated on loopback/trusted hosts for health probes).
+- `WHEEL_TRUSTED_HOSTS` + `WHEEL_AUTH_TOKEN` validate `Host`/`Origin` headers and require HTTP Basic/Bearer authentication for Tailscale HTTPS access (`GET /health` remains unauthenticated on loopback/trusted hosts for health probes). Non-loopback binds or `WHEEL_TRUSTED_HOSTS` **fail closed** if `WHEEL_AUTH_TOKEN` is missing.
+- **Security review**: Before enabling `REAL` money or exposing access beyond loopback, complete a human security review of your Tailscale ACLs, `WHEEL_AUTH_TOKEN`, and trade PIN file permissions.
 
 ## Prerequisites in Tailscale Admin
 
@@ -18,7 +19,17 @@ This stack runs **Tailscale Serve**, **Moomoo OpenD**, the **read-only Wheel Das
 
 ## Dataset & Environment Setup on TrueNAS
 
-Create a persistent directory on your TrueNAS dataset (for example `/mnt/pool/apps/ayniwheel`) with `./data` alongside `compose.yaml` and a `.env` file:
+### Option A: Docker Compose CLI / Dockge (Recommended)
+
+Create a persistent directory on your TrueNAS dataset (for example `/mnt/pool/apps/ayniwheel`) with `./data` alongside `compose.yaml` and `.env`:
+
+```bash
+git clone <your-repo-url> /mnt/pool/apps/ayniwheel
+cd /mnt/pool/apps/ayniwheel
+mkdir -p data
+```
+
+Create `.env` in `/mnt/pool/apps/ayniwheel/.env` (`chmod 600 .env`):
 
 ```dotenv
 TS_HOSTNAME=ayniwheel
@@ -38,6 +49,30 @@ EXECUTION_WEBHOOK_URL=https://discord.com/api/webhooks/...
 EXECUTION_HEARTBEAT_SEC=3600
 ```
 
+### Option B: TrueNAS Scale UI ("Install via YAML")
+
+If pasting `compose.yaml` directly into TrueNAS **Apps -> Discover Apps -> Custom App -> Install via YAML**:
+- Pre-create `/mnt/<pool>/apps/ayniwheel/data` and `/mnt/<pool>/apps/ayniwheel/docker/tailscale` (containing `serve.json`).
+- Replace the relative `./data` and `./docker/tailscale` volume paths in `compose.yaml` with absolute host paths (`/mnt/<pool>/apps/ayniwheel/data:/data`, etc.) and replace relative `build:` contexts if building locally first (`docker compose build` or pushing to a private registry).
+- Ensure `/dev/net/tun` and `NET_ADMIN` / `SYS_MODULE` are permitted for the `tailscale` container.
+
+## Container Environment Reference
+
+| Variable | Default / Example | Purpose |
+|---|---|---|
+| `TS_HOSTNAME` | `ayniwheel` | Tailscale node name (`<TS_HOSTNAME>.<tailnet>.ts.net`) |
+| `TS_AUTHKEY` | Required | Tailscale auth key (`tskey-auth-...`) |
+| `WHEEL_TRUSTED_HOSTS` | Required for Tailscale | Comma-separated allowed `Host`/`Origin` names |
+| `WHEEL_AUTH_TOKEN` | Required for Tailscale | HTTP Basic password / Bearer token |
+| `MOOMOO_LOGIN` / `MOOMOO_PASSWORD` | Required (unless custom `FutuOpenD.xml`) | Moomoo OpenD credentials |
+| `OPEND_VERSION` / `OPEND_URL` | `10.1.6108` | Build args in `docker/opend/Dockerfile` |
+| `WHEEL_DB_PATH` | `/data/options.db` | Persistent dashboard SQLite DB |
+| `WHEEL_LOG_DIR` | `/data/logs` | Persistent logs directory (`moomoo/`, `api/`, `opend-runtime.log`) |
+| `EXECUTION_LEDGER_PATH` | `/data/execution_ledger.db` | Persistent execution SQLite ledger |
+| `EXECUTION_HEARTBEAT_PATH` | `/data/execution_ledger.db.heartbeat.json` | Atomic daemon heartbeat file read by `monitor` |
+| `EXECUTION_HEARTBEAT_SEC` | `3600` | Periodic webhook liveness interval (`0` disables) |
+| `EXECUTION_WEBHOOK_URL` | — | `https://` (or loopback `http://`) webhook target |
+
 ## First-Time OpenD Login / 2FA Inside the Container
 
 1. Start Tailscale + OpenD first and watch OpenD logs for any first-time SMS/2FA verification prompt:
@@ -49,15 +84,34 @@ EXECUTION_HEARTBEAT_SEC=3600
    ```bash
    docker compose up -d --build
    ```
-3. If OpenD prompts for an interactive verification code on first login, run OpenD interactively once (`docker compose run --rm -it opend`) or inspect/send via its local telnet port (`127.0.0.1:22222` inside `ayniwheel-opend`). Once trusted, `/data/opend` preserves the session across rebuilds.
+3. If OpenD requires an interactive verification code on first login, run OpenD interactively once (`docker compose run --rm -it opend`) or use its local telnet port (`127.0.0.1:22222` inside `ayniwheel-opend`). Once trusted, `/data/opend` preserves the session across rebuilds.
 
 ## Monitoring
 
-- **Wheel Dashboard**: `https://<TS_HOSTNAME>.<your-tailnet>.ts.net`
+- **Wheel Dashboard**: `https://<TS_HOSTNAME>.<your-tailnet>.ts.net` (Basic Auth: any username, password = `WHEEL_AUTH_TOKEN`)
 - **Execution Monitor UI**: `https://<TS_HOSTNAME>.<your-tailnet>.ts.net:8443` (auto-refreshes every 15s: OpenD status, daemon heartbeat freshness, kill-switch banner, daily order/notional usage, active/recent orders, and `logs/moomoo` tail)
 - **Health Endpoints**:
-  - `https://<TS_HOSTNAME>.<your-tailnet>.ts.net:8443/health` returns `200` only when OpenD is reachable, the kill switch is not tripped, and the daemon heartbeat is fresh (`503` otherwise) — ideal for Uptime Kuma on your Tailnet.
+  - `https://<TS_HOSTNAME>.<your-tailnet>.ts.net:8443/health` returns `200` only when OpenD is reachable, the kill switch is not tripped, and the daemon heartbeat is fresh (`503` otherwise) — point Uptime Kuma here.
+  - `https://<TS_HOSTNAME>.<your-tailnet>.ts.net/health` reports web dashboard DB + OpenD status.
 - **Webhook Heartbeats**: Set `EXECUTION_WEBHOOK_URL` and `EXECUTION_HEARTBEAT_SEC=3600` for immediate alerts on submissions, errors, or kill-switch trips plus hourly liveness pings.
+
+## Safe Rollout: Dry-Run -> `SIMULATE --live-submit` -> `REAL`
+
+1. **Dry-run (default)**: `compose.yaml` starts `exec-daemon` in `SIMULATE`, `exits_only`, without `--live-submit` (and with `--reclaim-stale-lock` for clean container restarts).
+2. **SIMULATE soak**: After verifying `--probe-sim`, add `"--live-submit"` to `exec-daemon`'s `command` in `compose.yaml` and recreate (`docker compose up -d exec-daemon`). Monitor through a full US regular session (`09:30-16:00 ET`).
+3. **REAL mode (only after soak + human security review)**:
+   - Never pass the trade PIN as a CLI arg or env value; mount a `chmod 600` secret file (e.g. `./secrets/trade_pin.txt:/run/secrets/trade_pin:ro`) and set `MOOMOO_TRADE_PIN_FILE=/run/secrets/trade_pin` plus explicit `MOOMOO_ACCOUNT_ID`, `--realmoney`, and `--confirm-real`.
+
+## Updates, Backups & Troubleshooting
+
+- **Update & rebuild**:
+  ```bash
+  git pull && docker compose up -d --build
+  ```
+- **Back up state**: Snapshot or copy `/mnt/<pool>/apps/ayniwheel/data` (`options.db`, `execution_ledger.db`, `opend/`, `tailscale/`).
+- **`403 loopback_trust_boundary`**: Confirm `WHEEL_TRUSTED_HOSTS` includes the exact MagicDNS hostname you open in the browser (`ayniwheel.<tailnet>.ts.net`).
+- **`401 auth_required`**: Enter `WHEEL_AUTH_TOKEN` as the HTTP Basic Auth password (username can be anything, e.g. `wheel`).
+- **`503` on `:8443/health`**: Check `docker compose logs opend` and `docker compose logs exec-daemon` — either OpenD is down, the kill switch is tripped, or `exec-daemon` hasn't written a fresh heartbeat within `max(900s, interval_sec * 3)`.
 
 ## Operator Commands
 

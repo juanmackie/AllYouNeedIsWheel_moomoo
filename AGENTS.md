@@ -16,7 +16,7 @@ AllYouNeedIsWheel is a wheel desk: it publishes ordered next actions for broker 
 - `core/` — trading, scoring, connection, cache, wheel runner, immutable run model, presets, exit playbook, growth math, decision logic.
 - `db/` — SQLite schema, migrations, pooling, repositories.
 - `frontend/` — Jinja templates, CSS, static assets, browser JS for the one-screen dashboard.
-- `execution/` + `run_execution.py` — isolated, opt-in automated wheel execution capability (`execution/ledger.py`, `execution/broker.py`, `execution/probe.py`, `execution/engine.py`, `execution/daemon.py`). Completely isolated from the read-only Flask web app and scanner (`api/`, `core/`, `db/` never import `execution/`). Defaults safely to `SIMULATE`, `dry_run=True`, `exits_only`, and US RTH; `execution/broker.py` is the sole module allowed to call Moomoo order/unlock SDK members.
+- `execution/` + `run_execution.py` — isolated, opt-in automated wheel execution capability (`execution/ledger.py`, `execution/broker.py`, `execution/probe.py`, `execution/engine.py`, `execution/daemon.py`, `execution/monitor.py`). Completely isolated from the read-only Flask web app and scanner (`api/`, `core/`, `db/` never import `execution/`). Defaults safely to `SIMULATE`, `dry_run=True`, `exits_only`, and US RTH; `execution/broker.py` is the sole module allowed to call Moomoo order/unlock SDK members. `execution/monitor.py` provides a read-only `/health`, `/api/status`, and monitor dashboard UI over the ledger, daemon heartbeat, OpenD TCP probe, and `logs/moomoo`.
 - `docs/architecture/README.md` + `docs/architecture/capabilities.json` — the capability map and architectural rules. `scripts/architecture.py` makes them executable (boundary direction, module/function budgets, coverage, and test-impact mapping).
 - `tests/` — Python, frontend, fixture, and e2e verification.
 - `tools/probe_option_chain_cost.py` — manual query-only Step-0 capability gate for ranged contract discovery and 400-code option snapshots; no scan redesign proceeds until its closed-market measurements pass.
@@ -24,7 +24,8 @@ AllYouNeedIsWheel is a wheel desk: it publishes ordered next actions for broker 
 - `tools/replay_wheel.py` — pure, simulated one-contract CSP → assignment → captured covered-call paths for the replay report. Uses account-scoped published Moomoo evidence, records unknown/open paths, and leaves the CSP verdict and runtime decisions unchanged. See `tests/README.md` for assumptions and verification.
 - `tools/verify_returns.py` — manual query-only reconciliation of the dashboard's return figures against raw broker deals, order fees, positions, NAV, and cash flows. It recomputes P&L independently; private output goes to `_tmp/verify/`.
 - `.github/` — GitHub Actions workflows.
-- `core/scheduler.py` and out-of-scope features (LLM, macro, catalyst, dynamic screening, long options) were removed in the 2026-08-02 consolidation; Docker packaging was also removed (Windows/loopback single-process only); see `docs/migration-ledger.md`.
+- `core/scheduler.py` and out-of-scope features (LLM, macro, catalyst, dynamic screening, long options) were removed in the 2026-08-02 consolidation; see `docs/migration-ledger.md`.
+- `Dockerfile`, `compose.yaml`, `docker/opend/`, `docker/tailscale/serve.json`, and `docs/truenas-deployment.md` — TrueNAS Linux container stack (`tailscale` Serve sidecar + shared-loopback `opend` + `web` + `exec-daemon` + `monitor`), while preserving Windows loopback single-process local runs.
 - `README.md`, `API.md`, `SCORING.md`, `CHANGELOG.md`, and `OVERARCHING GOAL.txt` are durable human docs; update only when their public contracts or user-facing behavior change.
 
 ## Constraints
