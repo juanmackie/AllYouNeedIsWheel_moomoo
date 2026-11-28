@@ -118,8 +118,9 @@ jobs:
       - name: Hygiene scan — no tracked generated artifacts
         run: |
           $bad = git ls-files | Where-Object {
-            $_ -match '(^|/)(node_modules|__pycache__|\.pytest_cache|\.ruff_cache|\.venv|logs?)/' -or
+            $_ -match '(^|/)(node_modules|__pycache__|\.pytest_cache|\.ruff_cache|\.venv|logs?|\.scratch)/' -or
             $_ -match '\.(db|db-wal|db-shm|pyc|log)$' -or
+            $_ -match '(^|/):memory:(-wal|-shm)?$' -or
             (($_ -match '(^|/)\.env($|\.)') -and ($_ -notmatch '(^|/)\.env\.example$')) -or
             $_ -match '(^|/)(plan\.md|\.pi-subagents)(/|$)' -or
             $_ -match '(^|/)\.claude(/|$)' -or
