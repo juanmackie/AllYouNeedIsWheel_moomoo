@@ -135,10 +135,10 @@ Pure shared helpers for market time, ticker normalization, numbers, and provider
 
 SQLite schema, migrations, connection pooling, and account-scoped repositories.
 
-- **Owned modules:** `db/__init__.py`, `db/database.py`, `db/schema.py`, `db/sqlite_pool.py`, `db/earnings_repository.py`, `db/fills_repository.py`, `db/iv_repository.py`, `db/option_chain_repository.py`, `db/portfolio_snapshots_repository.py`, `db/trade_events_repository.py`
+- **Owned modules:** `db/__init__.py`, `db/database.py`, `db/earnings_repository.py`, `db/fills_repository.py`, `db/iv_repository.py`, `db/maintenance.py`, `db/option_chain_repository.py`, `db/portfolio_snapshots_repository.py`, `db/schema.py`, `db/sqlite_pool.py`, `db/trade_events_repository.py`
 - **Entry points:** `db.database.OptionsDatabase`, `db.schema.migrate_database`, `db.sqlite_pool.pooled_connection`
-- **Focused tests:** `tests/test_database.py`, `tests/test_fills_repository.py`, `tests/test_portfolio_snapshots.py`
-- **Verify:** `uv run python scripts/ci_pytest.py tests/test_database.py tests/test_fills_repository.py tests/test_portfolio_snapshots.py -q`
+- **Focused tests:** `tests/test_database.py`, `tests/test_fills_repository.py`, `tests/test_portfolio_snapshots.py`, `tests/test_retention_schedule.py`
+- **Verify:** `uv run python scripts/ci_pytest.py tests/test_database.py tests/test_fills_repository.py tests/test_portfolio_snapshots.py tests/test_retention_schedule.py -q`
 
 ### `wheel-scan`
 

@@ -48,6 +48,10 @@ def get_next_monthly_expiration():
 
 
 MARKET_TIMEZONE = ZoneInfo("America/New_York")
+# Account/housekeeping day boundary. The owner runs the desk from Queensland and
+# brokers a US account, so "today" for cache freshness and report stamps must
+# not inherit the process TZ (a container defaults to UTC).
+ACCOUNT_TIMEZONE = ZoneInfo("Australia/Brisbane")
 
 
 _last_market_status = None
@@ -72,6 +76,29 @@ def is_market_open() -> bool:
 def market_now():
     """Return current datetime in US market timezone."""
     return datetime.now(MARKET_TIMEZONE)
+
+
+def account_now():
+    """Return current datetime in the account timezone (tz-aware)."""
+    return datetime.now(ACCOUNT_TIMEZONE)
+
+
+def market_wall_clock():
+    """Market-time wall clock with tzinfo stripped.
+
+    For code that compares against stored naive timestamps (run ``generated_at``,
+    broker deal timestamps). The zone is explicit; the process TZ is irrelevant.
+    """
+    return datetime.now(MARKET_TIMEZONE).replace(tzinfo=None)
+
+
+def account_wall_clock():
+    """Account-time wall clock with tzinfo stripped.
+
+    For code that compares against stored naive strings written by
+    ``account_now().strftime(...)`` (earnings ``last_updated``).
+    """
+    return datetime.now(ACCOUNT_TIMEZONE).replace(tzinfo=None)
 
 
 def entry_window_advice(now: datetime | None = None) -> dict:

@@ -66,7 +66,7 @@ from core.outcome_attribution import (
     parse_timestamp,
     slippage_dollars,
 )
-from core.utils import safe_float
+from core.utils import account_now, market_now, market_wall_clock, safe_float
 
 logger = logging.getLogger("api.services.outcomes")
 
@@ -695,7 +695,7 @@ def build_outcome_records(
     label needs both (see ``_fill_evidence_window``); without them an open
     contract past expiry is ``unresolved_after_expiry``.
     """
-    now = now or datetime.now()
+    now = now or market_wall_clock()
     expiry_evidence = _fill_evidence_window(history_capability, fill_coverage)
 
     # All candidate recommendations per identity (across signals + pick
@@ -911,7 +911,7 @@ def _build_record(
             expiry_date = datetime.strptime(expiration, "%Y%m%d").date()
         except ValueError:
             expiry_date = None
-        as_of_date = now.date() if isinstance(now, datetime) else datetime.now().date()
+        as_of_date = now.date() if isinstance(now, datetime) else market_wall_clock().date()
         past_expiry = expiry_date is not None and expiry_date < as_of_date
         proven = _expiry_proven_by_pull(expiry_date, expiry_evidence)
         if past_expiry and (open_contracts > 0 or zero_price_buys) and proven:
@@ -1148,7 +1148,7 @@ class OutcomeService:
         except (TypeError, ValueError):
             cash_days = 0
         if cash_days:
-            dates = [(datetime.now() - timedelta(days=offset)).strftime("%Y-%m-%d") for offset in range(cash_days)]
+            dates = [(market_now() - timedelta(days=offset)).strftime("%Y-%m-%d") for offset in range(cash_days)]
             cash_result = fills_service.ingest_cash_flows(dates)
 
         ok = bool(fills_result.get("ok")) and bool(cash_result.get("ok", True))
@@ -1226,7 +1226,7 @@ class OutcomeService:
         event_order.append(_UNTIERED)
 
         return {
-            "generated_at": datetime.now().isoformat(),
+            "generated_at": account_now().isoformat(),
             "taken_link_count": len(taken_links),
             "link_suggestions": link_suggestions,
             "dte_comparisons": dte_comparisons,

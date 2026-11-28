@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Tuple
 from api.services.alpha_vantage_provider import ALPHA_VANTAGE_FREE_DAILY_ALLOWANCE, AlphaVantageEarningsProvider
 from api.services.utils import clean_yfinance_ticker, get_yfinance_ticker
 from core.ticker_utils import earnings_underlying_ticker
-from core.utils import market_now, normalize_iv
+from core.utils import ACCOUNT_TIMEZONE, account_now, account_wall_clock, market_now, normalize_iv
 
 logger = logging.getLogger("api.services.iv_tracking")
 
@@ -136,7 +136,7 @@ class IVEarningsService:
             if not candidates:
                 return None, None
             candidates.sort()
-            today = datetime.now().date()
+            today = market_now().date()
             upcoming = [d for d in candidates if d >= today]
             chosen = (upcoming or candidates)[0]
             return chosen.strftime("%Y-%m-%d"), None
@@ -218,11 +218,12 @@ class IVEarningsService:
         return days if days >= 0 else None
 
     def _is_cache_valid(self, cache_entry, duration_hours):
-        """Check if a cache entry is still valid"""
+        """Check cache validity on the account clock (naive stamps are account-local)."""
         if not cache_entry or "timestamp" not in cache_entry:
             return False
 
-        age = datetime.now() - cache_entry["timestamp"]
+        stamped = cache_entry["timestamp"]
+        age = account_now() - stamped.replace(tzinfo=stamped.tzinfo or ACCOUNT_TIMEZONE)
         return age < timedelta(hours=duration_hours)
 
     def record_iv_data(
@@ -413,7 +414,7 @@ class IVEarningsService:
                     percentile = None
             self._iv_cache[ticker] = {
                 "iv": current_iv,
-                "timestamp": datetime.now(),
+                "timestamp": account_now(),
                 "iv_rank": iv_rank,
                 "iv_status": iv_status_cached,
                 "iv_percentile": percentile,
@@ -453,8 +454,8 @@ class IVEarningsService:
         if not last_updated:
             return False, None
         try:
-            parsed = datetime.strptime(last_updated, "%Y-%m-%d %H:%M:%S")
-            age_hours = (datetime.now() - parsed).total_seconds() / 3600
+            parsed = datetime.strptime(last_updated, "%Y-%m-%d %H:%M:%S")  # account-local wall clock
+            age_hours = (account_now() - parsed.replace(tzinfo=ACCOUNT_TIMEZONE)).total_seconds() / 3600
             return age_hours > self._earnings_cache_duration_hours, round(age_hours, 1)
         except Exception:
             return False, None
@@ -587,7 +588,7 @@ class IVEarningsService:
                 # Update cache, including last_updated so freshness is honest
                 # on later cache hits (regression: cache entries previously
                 # omitted last_updated, making data_stale always False).
-                now = datetime.now()
+                now = account_now()
                 self._earnings_cache[normalized_ticker] = {
                     "normalized_ticker": normalized_ticker,
                     "earnings_date": result["earnings_date"],
@@ -691,7 +692,7 @@ class IVEarningsService:
                     "fetch_status": stored_status,
                     "provider_error": provider_error,
                     "last_updated": last_updated,
-                    "timestamp": datetime.now(),
+                    "timestamp": account_now(),
                 }
             else:
                 (
@@ -744,8 +745,7 @@ class IVEarningsService:
 
         try:
             earnings_dt = datetime.strptime(earnings_date, "%Y-%m-%d")
-            today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-            days_to_earnings = (earnings_dt - today).days
+            days_to_earnings = (earnings_dt.date() - market_now().date()).days  # market date, not local
 
             if days_to_earnings < 0:
                 warning_level = "past"
@@ -898,7 +898,7 @@ class IVEarningsService:
                 logger.warning("Could not read stored earnings context: %s", exc)
                 return empty
 
-        now = datetime.now()
+        now = account_wall_clock()
         stale_set = {n for n in union if self._event_row_is_stale(existing.get(n), now, hours)}
         stale_union = [n for n in union if n in stale_set]
         if not stale_union:
@@ -1157,7 +1157,7 @@ class IVEarningsService:
                 if not saved:
                     logger.warning("Bulk earnings row for %s was not saved", ticker)
                     continue
-                now = datetime.now()
+                now = account_now()
                 self._earnings_cache[ticker] = {
                     "normalized_ticker": ticker,
                     "earnings_date": report_date,

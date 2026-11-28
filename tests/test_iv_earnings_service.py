@@ -7,6 +7,8 @@ import unittest
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, PropertyMock, patch
 
+from core.utils import account_now
+
 
 def _reset_av_globals():
     import api.services.alpha_vantage_provider as av
@@ -30,11 +32,13 @@ class TestIVEarningsService(unittest.TestCase):
         self.assertFalse(self.service._is_cache_valid(None, 4))
 
     def test_cache_valid_when_recent(self):
-        entry = {"timestamp": datetime.now()}
+        # Production stamps the cache with the account clock; seeding a naive
+        # process-local datetime would make the result depend on TZ.
+        entry = {"timestamp": account_now()}
         self.assertTrue(self.service._is_cache_valid(entry, 4))
 
     def test_cache_invalid_when_expired(self):
-        entry = {"timestamp": datetime.now() - timedelta(hours=5)}
+        entry = {"timestamp": account_now() - timedelta(hours=5)}
         self.assertFalse(self.service._is_cache_valid(entry, 4))
 
     def test_iv_rank_returns_neutral_without_db(self):
@@ -78,7 +82,7 @@ class TestIVEarningsService(unittest.TestCase):
         self.service._iv_cache["TEST"] = {
             "iv": 0.80,
             "iv_rank": 0.85,
-            "timestamp": datetime.now(),
+            "timestamp": account_now(),
             "iv_status": "normal",
         }
         score, rank, status = self.service.get_iv_environment_score("TEST", 0.80)

@@ -525,6 +525,12 @@ def _register_services():
                 watchlist = []
             return service(sorted(tickers), watchlist_tickers=watchlist)
 
+        def _run_retention_maintenance() -> None:
+            """Time-gated retention sweep, composed here so core stays database-free."""
+            from db.maintenance import maybe_prune_retained_data
+
+            maybe_prune_retained_data(current_app.config.get("database"))
+
         return WheelRunner(
             db=current_app.config.get("database"),
             options_service=options_service,
@@ -532,6 +538,7 @@ def _register_services():
             roll_diagnostics_provider=partial(build_roll_decisions, iv_earnings=iv_earnings),
             event_context_refresher=_refresh_stale_event_context,
             fills_ingest_provider=_refresh_campaign_evidence,
+            maintenance_hook=_run_retention_maintenance,
         )
 
     register_service("wheel_runner", _create_wheel_runner)

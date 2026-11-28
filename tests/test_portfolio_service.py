@@ -2,6 +2,7 @@
 Tests for api/services/portfolio_service.py - PortfolioService class
 """
 
+import time
 import unittest
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
@@ -117,13 +118,13 @@ class TestPortfolioServiceCaching(unittest.TestCase):
 
     def test_cache_hit_returns_cached(self):
         self.svc._portfolio_cache = {"account_value": 10000}
-        self.svc._portfolio_cache_time = datetime.now()
+        self.svc._portfolio_cache_time = time.monotonic()
         result = self.svc._get_cached_portfolio()
         self.assertEqual(result, {"account_value": 10000})
 
     def test_cache_expiry_fetches_fresh(self):
         self.svc._portfolio_cache = {"account_value": 10000}
-        self.svc._portfolio_cache_time = datetime.now() - timedelta(seconds=60)
+        self.svc._portfolio_cache_time = time.monotonic() - 60
         self.svc._fetch_portfolio = Mock(return_value={"account_value": 20000})
 
         result = self.svc._get_cached_portfolio()
@@ -132,7 +133,7 @@ class TestPortfolioServiceCaching(unittest.TestCase):
 
     def test_peek_cached_portfolio_returns_without_refresh(self):
         self.svc._portfolio_cache = {"account_value": 10000}
-        self.svc._portfolio_cache_time = datetime.now() - timedelta(seconds=60)
+        self.svc._portfolio_cache_time = time.monotonic() - 60
         self.svc._fetch_portfolio = Mock(side_effect=AssertionError("should not refresh"))
 
         result = self.svc.peek_cached_portfolio()
@@ -141,7 +142,7 @@ class TestPortfolioServiceCaching(unittest.TestCase):
 
     def test_invalidate_cache_clears(self):
         self.svc._portfolio_cache = {"account_value": 10000}
-        self.svc._portfolio_cache_time = datetime.now()
+        self.svc._portfolio_cache_time = time.monotonic()
         self.svc.invalidate_cache()
         self.assertIsNone(self.svc._portfolio_cache)
         self.assertIsNone(self.svc._portfolio_cache_time)

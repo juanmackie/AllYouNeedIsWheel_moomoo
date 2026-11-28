@@ -153,19 +153,21 @@
       "owns": [
         "db/__init__.py",
         "db/database.py",
-        "db/schema.py",
-        "db/sqlite_pool.py",
         "db/earnings_repository.py",
         "db/fills_repository.py",
         "db/iv_repository.py",
+        "db/maintenance.py",
         "db/option_chain_repository.py",
         "db/portfolio_snapshots_repository.py",
+        "db/schema.py",
+        "db/sqlite_pool.py",
         "db/trade_events_repository.py"
       ],
       "tests": [
         "tests/test_database.py",
         "tests/test_fills_repository.py",
-        "tests/test_portfolio_snapshots.py"
+        "tests/test_portfolio_snapshots.py",
+        "tests/test_retention_schedule.py"
       ]
     },
     {

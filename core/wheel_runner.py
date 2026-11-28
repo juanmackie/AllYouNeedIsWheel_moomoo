@@ -154,6 +154,7 @@ class WheelRunner:
         roll_diagnostics_provider=None,
         event_context_refresher=None,
         fills_ingest_provider=None,
+        maintenance_hook=None,
     ):
         self._db = db
         self._options_service = options_service
@@ -170,6 +171,10 @@ class WheelRunner:
         # side); core only swallows exceptions as a last line of defence.
         self._event_context_refresher = event_context_refresher
         self._fills_ingest_provider = fills_ingest_provider
+        # Injected api-layer callable () -> None. Runs after a run is published, so
+        # time-gated retention sweeps happen inside a long-lived process without
+        # core depending on the database package.
+        self._maintenance_hook = maintenance_hook
         self._latest_snapshot: WheelRunSnapshot | None = None
 
     # -- attempt helpers -------------------------------------------------
@@ -309,8 +314,7 @@ class WheelRunner:
                 captured_at=snapshot.run.published_at,
                 portfolio_context=portfolio_context,
             )
-            self._db.save_run_publication(snapshot, portfolio_snapshot=observation, events=events)
-            self._latest_snapshot = snapshot
+            self._publish(snapshot, observation, events)
 
             self._persist_attempt(
                 RefreshAttempt(
@@ -501,6 +505,29 @@ class WheelRunner:
 
     def latest(self) -> WheelRunSnapshot | None:
         return self._latest_snapshot
+
+    def _publish(self, snapshot: WheelRunSnapshot, observation, events) -> None:
+        """Persist one snapshot with its account observation, then sweep retention.
+
+        Order matters: the decision and the observation commit in one
+        transaction and ``latest()`` serves the new run before any maintenance
+        work runs, so cleanup can never delay or block publishing. Retention is
+        time-gated inside ``db.maintenance`` (at most once per day), which is
+        what keeps a container that stays up for months from growing the
+        snapshot tables without bound.
+        """
+        self._db.save_run_publication(snapshot, portfolio_snapshot=observation, events=events)
+        self._latest_snapshot = snapshot
+        self._run_retention_maintenance()
+
+    def _run_retention_maintenance(self) -> None:
+        """Run the injected maintenance hook; never let it fail a published run."""
+        if self._maintenance_hook is None:
+            return
+        try:
+            self._maintenance_hook()
+        except Exception as exc:
+            logger.warning("Retention prune failed (ignored; run stays published): %s", exc)
 
     def _build_portfolio_observation(self, run_id, env, opaque_account, captured_at, portfolio_context):
         """Build the account observation row and inferred events for one run.

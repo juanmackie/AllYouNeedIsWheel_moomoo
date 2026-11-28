@@ -4,10 +4,11 @@ Manages portfolio data and calculations for moomoo
 """
 
 import logging
+import time
 import traceback
-from datetime import datetime, timedelta
 
 from core.ticker_utils import earnings_underlying_ticker
+from core.utils import get_closest_friday
 from core.utils import safe_float as _safe_float
 
 logger = logging.getLogger("api.services.portfolio")
@@ -158,11 +159,14 @@ class PortfolioService:
 
         Returns cached data if within TTL, otherwise fetches fresh data.
         """
-        now = datetime.now()
+        # TTL is a duration, not a wall-clock reading: monotonic time cannot be
+        # moved by an NTP step or a DST shift, and it does not depend on the
+        # process TZ.
+        now = time.monotonic()
 
         # Check cache validity
         if self._portfolio_cache is not None and self._portfolio_cache_time is not None:
-            age = (now - self._portfolio_cache_time).total_seconds()
+            age = now - self._portfolio_cache_time
             if age < self._portfolio_cache_ttl:
                 return self._portfolio_cache
 
@@ -307,9 +311,9 @@ class PortfolioService:
                     "positions_count": 0,
                 }
 
-            today = datetime.now()
-            days_until_friday = (4 - today.weekday()) % 7
-            this_friday = today + timedelta(days=days_until_friday)
+            # The weekly contract this summarizes is a US option expiry, so the
+            # Friday boundary is the market Friday, never the process-local one.
+            this_friday = get_closest_friday()
             this_friday_str = this_friday.strftime("%Y%m%d")
 
             summary = self._build_short_option_income_summary(positions, this_friday_str)

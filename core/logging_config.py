@@ -5,7 +5,9 @@ Centralized logging configuration module for the Auto-Trader application
 import glob
 import logging
 import os
+import threading
 from datetime import datetime
+from logging.handlers import RotatingFileHandler
 
 # Base directory for logs. Overridable for tests/tools via WHEEL_LOG_DIR
 # so importing the app never writes into the repository tree.
@@ -17,11 +19,49 @@ LOGS_DIR = os.environ.get(
 # Log file name format with timestamp
 TIMESTAMP = datetime.now().strftime("%Y%m%d_%H%M%S")
 
+# In-run rotation. One process writes one timestamped file per log type, and a
+# container can keep that process alive for months, so the file must be capped
+# rather than relying on the per-start cleanup below. Rotated backups keep the
+# same stem (``moomoo_<stamp>.log.1``), so globs for ``<type>/*.log`` still find
+# the live file.
+LOG_MAX_BYTES = 10 * 1024 * 1024
+LOG_BACKUP_COUNT = 5
+
 # Formats shared by per-module loggers and the root fallback handler.
 _DETAILED_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(filename)s:%(lineno)d - %(message)s"
 _CONSOLE_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 # Marks the root handler by target file so repeated app creation cannot duplicate it.
 _ROOT_HANDLER_TAG = "_ayniwheel_root_handler_for"
+
+# One rotating handler per log file. The root sink and the per-module loggers
+# share the same ``api`` file, and two handlers on one path would each rename
+# during rotation, splitting the stream across two inodes and defeating the cap.
+_file_handlers: dict[str, logging.Handler] = {}
+_file_handlers_lock = threading.Lock()
+
+
+def _file_handler(log_file, level=logging.DEBUG):
+    """Return the process-wide rotating handler for ``log_file``.
+
+    The level only ever drops to the lowest level any caller asks for, so the
+    root sink (INFO) and a per-module file logger (DEBUG) can share one file
+    without changing which records each of them writes.
+    """
+    absolute = os.path.abspath(str(log_file))
+    with _file_handlers_lock:
+        handler = _file_handlers.get(absolute)
+        if handler is None:
+            handler = RotatingFileHandler(
+                absolute,
+                maxBytes=LOG_MAX_BYTES,
+                backupCount=LOG_BACKUP_COUNT,
+                encoding="utf-8",
+            )
+            _file_handlers[absolute] = handler
+        if handler.level is None or level < handler.level:
+            handler.setLevel(level)
+        return handler
+
 
 _initialized_dirs = set()
 
@@ -112,11 +152,11 @@ def configure_logging(module_name, log_type=None, console_level=logging.INFO, fi
     console_handler.setFormatter(console_formatter)
     logger.addHandler(console_handler)
 
-    # File handler - we create a new timestamped file for each run
-    # but limit the total number of log files
+    # File handler - we create a new timestamped file for each run, cap its size
+    # so a long-lived process cannot fill the data volume, and limit the total
+    # number of log files at startup.
     log_file = get_log_path(log_type)
-    file_handler = logging.FileHandler(log_file)
-    file_handler.setLevel(file_level)
+    file_handler = _file_handler(log_file, file_level)
     file_handler.setFormatter(detailed_formatter)
     logger.addHandler(file_handler)
 
@@ -159,8 +199,7 @@ def configure_root_logging(log_type="api", file_level=logging.INFO):
     for handler in root.handlers:
         if getattr(handler, _ROOT_HANDLER_TAG, None) == log_file:
             return root
-    handler = logging.FileHandler(log_file)
-    handler.setLevel(file_level)
+    handler = _file_handler(log_file, file_level)
     handler.setFormatter(logging.Formatter(_DETAILED_FORMAT))
     setattr(handler, _ROOT_HANDLER_TAG, log_file)
     root.addHandler(handler)

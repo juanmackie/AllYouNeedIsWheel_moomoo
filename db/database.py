@@ -5,6 +5,7 @@ Database module for SQLite logging of trades
 import hashlib
 import json
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .earnings_repository import EarningsRepository
@@ -35,6 +36,11 @@ DEFAULT_RETENTION_DAYS = {
     # window unreachable and silently truncated history on every DB init.
     "iv_history": ("timestamp", 400),
 }
+
+# Persisted stamp of the last successful retention prune. Lives in the settings
+# table so a restart cannot repeat a prune that already ran, and so the run path
+# can tell a long-lived process when the next prune is due.
+PRUNE_GATE_KEY = "retention_prune_last_run_utc"
 
 
 def _insert_portfolio_snapshot_row(conn, snapshot: dict) -> int:
@@ -164,6 +170,16 @@ class OptionsDatabase:
                     (f"-{days} days",),
                 )
                 deleted[table] = cursor.rowcount
+            # Stamp the gate in the SAME transaction as the deletes: one commit
+            # instead of two keeps concurrent first-time opens from adding lock
+            # pressure just to record maintenance.
+            conn.execute(
+                """
+                INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+                """,
+                (PRUNE_GATE_KEY, datetime.now(timezone.utc).isoformat()),
+            )
             conn.commit()
 
         removed = sum(deleted.values())
