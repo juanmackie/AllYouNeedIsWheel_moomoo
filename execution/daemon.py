@@ -1,0 +1,381 @@
+"""Bounded execution daemon: US-session cycles plus a stdlib webhook notifier.
+
+The daemon owns scheduling only. Order entry, risk limits, and reconciliation
+stay in ``ExecutionEngine``; this module reaches the broker through that engine
+and the ``ExecutionBrokerProtocol`` it holds, so no order-entry member of the
+Moomoo SDK is named here. Importing this module opens no database, socket, or
+thread.
+
+A cycle is bounded in three ways:
+
+* an operator kill switch in ``ExecutionLedger`` returns at once, before any
+  broker call or refresh;
+* ``require_rth`` returns at once outside 09:30-16:00 ET on weekdays, so an
+  overnight or weekend loop never hammers OpenD;
+* one cycle runs one engine pass, and ``run_loop`` stops as soon as a report is
+  killed, so a tripped desk never spins.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import threading
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from logging import getLogger
+from pathlib import Path
+from typing import Any
+
+from core.run_model import SESSION_OPEN, resolve_session_context
+from core.utils import market_now
+from execution.engine import CycleReport, ExecutionEngine
+
+logger = getLogger(__name__)
+
+DEFAULT_INTERVAL_SEC = 300.0
+MIN_CLI_INTERVAL_SEC = 30.0
+DEFAULT_WEBHOOK_TIMEOUT_SEC = 5.0
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+SESSION_OPEN_ET_MIN = 9 * 60 + 30
+SESSION_CLOSE_ET_MIN = 16 * 60
+
+
+# --------------------------------------------------------------------------- #
+# Single-instance lock
+# --------------------------------------------------------------------------- #
+class InstanceLock:
+    """Cross-platform single-instance lock file for one execution daemon.
+
+    The lock is created with an atomic exclusive create, so two processes can
+    never both believe they own the desk. A crash leaves the file behind: the
+    message names the path so an operator can check the recorded PID and delete
+    it deliberately.
+    """
+
+    def __init__(self, lock_path: str | Path) -> None:
+        self.path = Path(lock_path)
+        self.pid: int | None = None
+
+    def acquire(self) -> InstanceLock:
+        """Create the lock file, or raise ``RuntimeError`` when it exists."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            handle = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            raise RuntimeError(
+                f"execution daemon lock {self.path} already exists: another instance is running, "
+                "or delete the stale lock file after confirming no instance is alive"
+            ) from None
+        try:
+            os.write(handle, f"{os.getpid()}\n".encode("utf-8"))
+        except OSError:
+            os.close(handle)
+            self.path.unlink(missing_ok=True)
+            raise
+        os.close(handle)
+        self.pid = os.getpid()
+        return self
+
+    def release(self) -> None:
+        """Remove the lock file when this instance owns it."""
+        if self.pid is None:
+            return
+        self.pid = None
+        self.path.unlink(missing_ok=True)
+
+    def __enter__(self) -> InstanceLock:
+        return self.acquire()
+
+    def __exit__(self, *exc_info: object) -> bool:
+        self.release()
+        return False
+
+
+# --------------------------------------------------------------------------- #
+# Webhook notification (stdlib only)
+# --------------------------------------------------------------------------- #
+def webhook_target_allowed(url: str) -> bool:
+    """True only for ``https`` or a loopback ``http`` endpoint.
+
+    A webhook carries account and order context, so a plain-text remote target
+    is refused rather than leaked.
+    """
+    try:
+        parsed = urllib.parse.urlparse(str(url or "").strip())
+    except ValueError:
+        return False
+    if parsed.username or parsed.password:
+        return False
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    if parsed.scheme == "https":
+        return True
+    return parsed.scheme == "http" and host in LOOPBACK_HOSTS
+
+
+def _target(url: str) -> str:
+    """Scheme and host only: never log a token embedded in the path."""
+    try:
+        parsed = urllib.parse.urlparse(str(url or ""))
+    except ValueError:
+        return "invalid-url"
+    return f"{parsed.scheme}://{parsed.hostname or ''}"
+
+
+def _response_status(response: Any) -> int:
+    status = getattr(response, "status", None)
+    if status is None:
+        getter = getattr(response, "getcode", None)
+        status = getter() if callable(getter) else 0
+    try:
+        return int(status or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def notify_webhook(
+    url: str,
+    payload: dict,
+    *,
+    timeout: float = DEFAULT_WEBHOOK_TIMEOUT_SEC,
+    opener: Any = None,
+) -> bool:
+    """POST ``payload`` as JSON; return True on 2xx. Never raises.
+
+    A refused target, a DNS failure, a timeout, or an error status all return
+    False, because a notification failure must never stop the desk.
+    """
+    if not webhook_target_allowed(url):
+        logger.warning("Refusing webhook target %s: only https or loopback http is allowed", _target(url))
+        return False
+    body = json.dumps(payload, separators=(",", ":"), sort_keys=True, default=str).encode("utf-8")
+    request = urllib.request.Request(
+        str(url).strip(),
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    open_fn = opener or urllib.request.urlopen
+    response = None
+    try:
+        response = open_fn(request, timeout=timeout)
+        status = _response_status(response)
+    except Exception as exc:
+        logger.warning("Webhook delivery to %s failed: %s", _target(url), exc)
+        return False
+    finally:
+        closer = getattr(response, "close", None)
+        if callable(closer):
+            closer()
+    return 200 <= status < 300
+
+
+def format_cycle_notification(report: CycleReport, *, opaque_account: str) -> dict:
+    """Compact operator payload; the raw broker account id never enters it."""
+    summary = {
+        "status": report.status,
+        "reason": report.reason,
+        "env": report.env,
+        "account_id": str(opaque_account or ""),
+        "run_id": report.run_id,
+        "reconciled": report.reconciled,
+        "submitted": report.submitted,
+        "blocked": report.blocked,
+        "skipped": report.skipped,
+        "errors": report.errors,
+        "killed": bool(report.killed),
+        "outcomes": [
+            {
+                "action_id": outcome.action_id,
+                "verdict": outcome.verdict,
+                "ticker": outcome.ticker,
+                "status": outcome.status,
+                "reason": outcome.reason,
+            }
+            for outcome in report.outcomes
+        ],
+    }
+    text = (
+        f"wheel {report.status}: submitted {report.submitted}, blocked {report.blocked}, "
+        f"errors {report.errors}, skipped {report.skipped}"
+    )
+    if report.killed:
+        text += " [KILL SWITCH]"
+    if report.reason:
+        text += f" — {report.reason}"
+    text += f" ({report.env} account {summary['account_id'] or 'unknown'})"
+    return {"text": text, "report": summary}
+
+
+# --------------------------------------------------------------------------- #
+# Session and interval helpers
+# --------------------------------------------------------------------------- #
+def in_regular_session(now_et: datetime) -> bool:
+    """Clock-only US regular session (09:30-16:00 ET, Mon-Fri).
+
+    Parity with ``core.utils.is_market_open`` but pure, so a cycle can be tested
+    with a fixed clock. Exchange holidays are not modelled here; the engine's
+    quote-evidence freshness check covers a scheduled-open holiday.
+    """
+    if now_et.weekday() >= 5:
+        return False
+    minutes = now_et.hour * 60 + now_et.minute + now_et.second / 60.0
+    return SESSION_OPEN_ET_MIN <= minutes <= SESSION_CLOSE_ET_MIN
+
+
+def _interval(value: object) -> float:
+    try:
+        interval = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        interval = 0.0
+    if not math.isfinite(interval) or interval <= 0:
+        logger.warning("Invalid execution interval %r; using %ss", value, DEFAULT_INTERVAL_SEC)
+        return DEFAULT_INTERVAL_SEC
+    return interval
+
+
+def _run_dict(snapshot: object) -> dict:
+    if not isinstance(snapshot, dict):
+        return {}
+    run = snapshot.get("run")
+    return run if isinstance(run, dict) else {}
+
+
+def needs_refresh(snapshot: object, now_et: datetime) -> bool:
+    """True when the published run is missing or has no fresh broker evidence."""
+    run = _run_dict(snapshot)
+    if not run:
+        return True
+    session, _ = resolve_session_context(run, now_et)
+    return session != SESSION_OPEN
+
+
+# --------------------------------------------------------------------------- #
+# Daemon
+# --------------------------------------------------------------------------- #
+class ExecutionDaemon:
+    """Schedule bounded engine cycles inside the US regular session."""
+
+    def __init__(
+        self,
+        *,
+        engine: ExecutionEngine,
+        snapshot_provider,
+        refresh_provider=None,
+        lock_path: str | Path | None = None,
+        webhook_url: str = "",
+        interval_sec: float = DEFAULT_INTERVAL_SEC,
+        now_et_fn=market_now,
+        sleep_fn=None,
+        notify_fn=None,
+    ) -> None:
+        self.engine = engine
+        self.snapshot_provider = snapshot_provider
+        self.refresh_provider = refresh_provider
+        self.lock_path = lock_path
+        self.webhook_url = str(webhook_url or "").strip()
+        self.interval_sec = _interval(interval_sec)
+        self.now_et_fn = now_et_fn or market_now
+        self._sleep_fn = sleep_fn
+        self._notify_fn = notify_fn
+        if self.webhook_url and not webhook_target_allowed(self.webhook_url):
+            logger.warning(
+                "Execution webhook %s is not https or loopback http; notifications will be skipped",
+                _target(self.webhook_url),
+            )
+
+    # -- one cycle ------------------------------------------------------ #
+    def run_cycle(self) -> CycleReport:
+        """Run one bounded cycle: kill switch, session gate, refresh, execute."""
+        now_et = self.now_et_fn()
+        now_utc = now_et.astimezone(timezone.utc)
+        control = self.engine.ledger.get_control_state(self.engine.env, self.engine.account_id)
+        if control.get("killed"):
+            reason = str(control.get("kill_reason") or "manual stop")
+            return self._report("killed", f"kill switch is tripped: {reason}", killed=True)
+        if self.engine.limits.require_rth and not in_regular_session(now_et):
+            return self._report("skipped", "outside US regular trading hours")
+        try:
+            snapshot = self._snapshot(now_et)
+        except Exception as exc:
+            report = self._report("error", f"snapshot refresh failed: {exc}", errors=1)
+            self._notify(report)
+            return report
+        report = self.engine.run_once(snapshot, now_et=now_et, now_utc=now_utc)
+        self._notify(report)
+        return report
+
+    def _snapshot(self, now_et: datetime) -> dict | None:
+        snapshot = self.snapshot_provider()
+        if self.refresh_provider is None or not needs_refresh(snapshot, now_et):
+            return snapshot
+        logger.info("Published run snapshot is missing or stale; refreshing before execution")
+        self.refresh_provider()
+        return self.snapshot_provider()
+
+    def _report(self, status: str, reason: str, *, killed: bool = False, errors: int = 0) -> CycleReport:
+        return CycleReport(
+            status=status,
+            reason=reason,
+            env=self.engine.env,
+            account_id=self.engine.account_id,
+            errors=errors,
+            killed=killed,
+        )
+
+    def _notify(self, report: CycleReport) -> bool:
+        """Notify only on submissions, errors, or a tripped kill switch."""
+        if not self.webhook_url:
+            return False
+        if not (report.submitted or report.errors or report.killed):
+            return False
+        from core.wheel_runner import opaque_account_id
+
+        payload = format_cycle_notification(report, opaque_account=opaque_account_id(self.engine.account_id))
+        sender = self._notify_fn or notify_webhook
+        try:
+            return bool(sender(self.webhook_url, payload))
+        except Exception as exc:  # pragma: no cover - defensive: a notifier cannot stop the desk
+            logger.warning("Execution notification failed: %s", exc)
+            return False
+
+    # -- loop ----------------------------------------------------------- #
+    def run_loop(
+        self, *, max_cycles: int | None = None, stop_event: threading.Event | None = None
+    ) -> list[CycleReport]:
+        """Cycle until killed, ``max_cycles``, or ``stop_event``; own the lock."""
+        limit = None if max_cycles is None else max(1, int(max_cycles))
+        lock = InstanceLock(self.lock_path) if self.lock_path is not None else None
+        reports: list[CycleReport] = []
+        if lock is not None:
+            lock.acquire()
+        try:
+            while True:
+                if stop_event is not None and stop_event.is_set():
+                    break
+                report = self.run_cycle()
+                reports.append(report)
+                logger.info("Execution cycle %s: %s — %s", len(reports), report.status, report.reason)
+                if report.killed:
+                    logger.warning("Execution cycle killed; stopping the loop: %s", report.reason)
+                    break
+                if limit is not None and len(reports) >= limit:
+                    break
+                self._sleep(stop_event)
+        finally:
+            if lock is not None:
+                lock.release()
+        return reports
+
+    def _sleep(self, stop_event: threading.Event | None) -> None:
+        if self._sleep_fn is not None:
+            self._sleep_fn(self.interval_sec)
+        elif stop_event is not None:
+            stop_event.wait(self.interval_sec)
+        else:
+            time.sleep(self.interval_sec)

@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""Operator entry point for the isolated Moomoo wheel execution daemon.
+
+Safe by default: SIMULATE, ``dry_run``, ``exits_only``, and the US session
+check on. Every order action goes through ``execution.broker`` and
+``execution.engine``; read-only market and position evidence comes from
+``core.connection_manager`` with ``readonly=True``. This module never imports
+the Moomoo SDK and never names one of its order-entry members.
+
+REAL money needs both ``--realmoney`` and ``--confirm-real``, plus
+``--live-submit`` before anything leaves the process. The trade PIN is never a
+CLI argument: it is read from ``MOOMOO_TRADE_PIN_FILE`` (one line) or prompted
+for with ``getpass`` and never logged or printed.
+
+Examples::
+
+    python run_execution.py --status
+    python run_execution.py --kill "manual stop"
+    python run_execution.py --loop --interval-sec 300
+    python run_execution.py --once --live-submit --realmoney --confirm-real --account-id 12345678
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import signal
+import sys
+import threading
+from datetime import datetime
+from logging import getLogger
+
+from core.utils import market_now, safe_float
+from execution.broker import MoomooExecutionBroker, format_us_option_code
+from execution.daemon import DEFAULT_INTERVAL_SEC, MIN_CLI_INTERVAL_SEC, ExecutionDaemon
+from execution.engine import EXECUTION_MODES, ExecutionEngine, RiskLimits
+from execution.ledger import ExecutionLedger
+from execution.probe import run_simulate_probe
+
+logger = getLogger(__name__)
+ENV_SIMULATE = "SIMULATE"
+ENV_REAL = "REAL"
+DEFAULT_LEDGER_PATH = "execution_ledger.db"
+STATUS_RECENT_LIMIT = 20
+
+
+# --------------------------------------------------------------------------- #
+# CLI parsing
+# --------------------------------------------------------------------------- #
+def _interval_arg(text: str) -> float:
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(f"invalid interval {text!r}: expected a number of seconds") from None
+    if value < MIN_CLI_INTERVAL_SEC:
+        raise argparse.ArgumentTypeError(
+            f"--interval-sec must be at least {MIN_CLI_INTERVAL_SEC:g}s (got {value:g}); "
+            "a shorter loop only burns the OpenD quota"
+        )
+    return value
+
+
+def _positive_int_arg(text: str) -> int:
+    try:
+        value = int(text)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(f"invalid integer {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"expected a positive integer, got {value}")
+    return value
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the operator parser; exactly one action flag is required."""
+    parser = argparse.ArgumentParser(
+        description="Wheel execution daemon (signals drive the engine; no order is placed without --live-submit).",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--once", action="store_true", help="Run one bounded execution cycle")
+    action.add_argument("--loop", action="store_true", help="Run cycles inside the US regular session")
+    action.add_argument("--status", action="store_true", help="Print ledger state as JSON (no broker calls)")
+    action.add_argument("--probe-sim", action="store_true", help="Probe the SIMULATE execution surface")
+    action.add_argument("--kill", metavar="REASON", help="Trip the persistent kill switch")
+    action.add_argument("--unkill", action="store_true", help="Clear the persistent kill switch")
+    action.add_argument("--cancel-all", action="store_true", help="Cancel every open order for the account")
+    action.add_argument("--approve", metavar="ACTION_ID", help="Approve one published action")
+    action.add_argument("--revoke", metavar="ACTION_ID", help="Revoke one approval")
+
+    parser.add_argument("--host", default=None, help="OpenD host (default: connection config)")
+    parser.add_argument("--port", type=int, default=None, help="OpenD port (default: connection config)")
+    parser.add_argument("--account-id", default=None, help="Broker account id (REAL requires it explicitly)")
+    parser.add_argument("--ledger-path", default=None, help="Execution ledger database file")
+    parser.add_argument("--lock-path", default=None, help="Single-instance lock file for --loop")
+    parser.add_argument("--db-path", default=None, help="Options database file holding published runs")
+    parser.add_argument(
+        "--interval-sec",
+        type=_interval_arg,
+        default=DEFAULT_INTERVAL_SEC,
+        help=f"Seconds between loop cycles (minimum {MIN_CLI_INTERVAL_SEC:g})",
+    )
+    parser.add_argument("--max-cycles", type=_positive_int_arg, default=None, help="Stop the loop after N cycles")
+    parser.add_argument("--mode", choices=EXECUTION_MODES, default="exits_only", help="Execution mode")
+    parser.add_argument("--max-contracts", type=_positive_int_arg, default=5, help="Contracts per order / approval cap")
+    parser.add_argument("--max-orders-day", type=_positive_int_arg, default=10, help="Orders allowed per trading day")
+    parser.add_argument("--max-notional-day", type=float, default=50_000.0, help="Daily notional ceiling in USD")
+    parser.add_argument("--min-roll-credit", type=float, default=0.0, help="Minimum net credit for a roll")
+    parser.add_argument("--allow-tickers", default="", help="Comma-separated open-candidate allowlist")
+    parser.add_argument("--enable-combo-rolls", action="store_true", help="Allow combo-order rolls")
+    parser.add_argument(
+        "--no-rth-check",
+        action="store_true",
+        help="Skip the US regular session gate (refused in REAL mode)",
+    )
+    parser.add_argument("--live-submit", action="store_true", help="Leave dry-run mode and submit real orders")
+    parser.add_argument("--realmoney", action="store_true", help="Use the REAL account (needs --confirm-real)")
+    parser.add_argument("--confirm-real", action="store_true", help="Second, explicit REAL money confirmation")
+    parser.add_argument(
+        "--webhook-url",
+        default=os.environ.get("EXECUTION_WEBHOOK_URL", ""),
+        help="Notification target: https or loopback http only",
+    )
+    parser.add_argument("--note", default="", help="Operator note stored with an approval")
+    parser.add_argument("--revision", default=None, help="Pin an approval to one action revision")
+    parser.add_argument("--sample-code", default=None, help="Contract code for the probe, e.g. US.SPY260116P00500000")
+    parser.add_argument("--submit-test-order", action="store_true", help="Probe with one $0.01 test order, cancelled")
+    return parser
+
+
+# --------------------------------------------------------------------------- #
+# Context and safety gates
+# --------------------------------------------------------------------------- #
+def make_pin_provider():
+    """Return a callable that yields the trade PIN without ever echoing it."""
+    pin_path = str(os.environ.get("MOOMOO_TRADE_PIN_FILE") or "").strip()
+    if pin_path:
+
+        def read_pin_file() -> str:
+            with open(pin_path, encoding="utf-8") as handle:
+                return handle.read().strip()
+
+        return read_pin_file
+    return lambda: getpass.getpass("Moomoo trade PIN: ")
+
+
+def _context(args: argparse.Namespace) -> dict:
+    from config import Config
+
+    config = Config()
+    env = ENV_REAL if args.realmoney else ENV_SIMULATE
+    ledger_path = args.ledger_path or os.environ.get("EXECUTION_LEDGER_PATH") or DEFAULT_LEDGER_PATH
+    return {
+        "env": env,
+        "host": args.host or str(config.get("host") or "127.0.0.1"),
+        "port": int(args.port or config.get("port") or 11111),
+        "security_firm": str(config.get("security_firm") or "FUTUSECURITIES"),
+        "account_id": str(args.account_id or config.get("account_id") or "").strip(),
+        "db_path": args.db_path or str(config.get("db_path") or "options.db"),
+        "ledger_path": str(ledger_path),
+        "lock_path": args.lock_path or f"{ledger_path}.daemon.lock",
+    }
+
+
+def guard_arguments(args: argparse.Namespace) -> str:
+    """Return the refusal message for an unsafe argument combination, else ""."""
+    if args.realmoney and not args.confirm_real:
+        return "--realmoney requires --confirm-real: real money is a deliberate, explicit choice"
+    if args.probe_sim and args.realmoney:
+        return "--probe-sim never touches a REAL account and refuses --realmoney"
+    if args.no_rth_check and args.realmoney:
+        return "--no-rth-check is refused in REAL mode: session gates protect a real book"
+    return ""
+
+
+def _limits(args: argparse.Namespace) -> RiskLimits:
+    allow = tuple(ticker.strip().upper() for ticker in str(args.allow_tickers or "").split(",") if ticker.strip())
+    return RiskLimits(
+        mode=args.mode,
+        max_contracts_per_order=args.max_contracts,
+        max_orders_per_day=args.max_orders_day,
+        max_daily_notional=args.max_notional_day,
+        min_roll_net_credit=args.min_roll_credit,
+        require_rth=not args.no_rth_check,
+        allowed_open_tickers=allow or None,
+    )
+
+
+def _broker(args: argparse.Namespace, context: dict) -> MoomooExecutionBroker:
+    real = bool(args.realmoney)
+    return MoomooExecutionBroker(
+        host=context["host"],
+        port=context["port"],
+        env=context["env"],
+        security_firm=context["security_firm"],
+        account_id=context["account_id"],
+        dry_run=not args.live_submit,
+        allow_real=real,
+        confirm_real=real and bool(args.confirm_real),
+        enable_combo_orders=bool(args.enable_combo_rolls),
+        pin_provider=make_pin_provider() if real and args.live_submit else None,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Read-only evidence for the engine
+# --------------------------------------------------------------------------- #
+def _position_row(code: str, row: dict) -> dict:
+    """One broker position row in the shape the engine and ticket checks read."""
+    payload = dict(row)
+    payload["symbol"] = str(code)
+    payload["position"] = safe_float(row.get("shares", row.get("position", 0)))
+    return payload
+
+
+def build_quote_and_position_fetchers(conn):
+    """OpenD read-only ``fetch_quote``/``fetch_positions`` for ``ExecutionEngine``.
+
+    ``conn`` is a ``core.connection_manager.MoomooConnection`` built with
+    ``readonly=True``, so this path can only query. One option snapshot is read
+    per revalidated contract, which is cheaper than a full chain fetch.
+    """
+
+    def fetch_positions() -> dict:
+        account = conn.get_portfolio() or {}
+        positions = account.get("positions") or {}
+        return {"positions": [_position_row(code, row or {}) for code, row in positions.items()]}
+
+    def fetch_quote(*, ticker, expiration, right, strike) -> dict:
+        try:
+            code = format_us_option_code(ticker, right, expiration, strike)
+        except ValueError as exc:
+            return {"source": None, "option": None, "error": str(exc)}
+        option = (conn.get_option_quotes([code]) or {}).get(code)
+        if not isinstance(option, dict):
+            return {"source": None, "option": None, "error": "contract is not quoted by OpenD"}
+        return {"source": "broker", "option": option, "quote_fetched_at_utc": option.get("quote_fetched_at_utc", "")}
+
+    return fetch_quote, fetch_positions
+
+
+def _connection(context: dict):
+    from core.connection_manager import MoomooConnection
+
+    return MoomooConnection(
+        host=context["host"],
+        port=context["port"],
+        readonly=True,
+        account_id=context["account_id"] or None,
+        portfolio_env=context["env"],
+        security_firm=context["security_firm"],
+    )
+
+
+def _snapshot_provider(context: dict):
+    from core.wheel_runner import opaque_account_id
+    from db.database import OptionsDatabase
+
+    database = OptionsDatabase(context["db_path"])
+    opaque = opaque_account_id(context["account_id"])
+    env = context["env"]
+
+    def provider() -> dict | None:
+        return database.get_latest_snapshot(env=env, account_id=opaque)
+
+    return provider
+
+
+# --------------------------------------------------------------------------- #
+# Commands
+# --------------------------------------------------------------------------- #
+def _now_et() -> datetime:
+    """US Eastern clock; the single seam a test may replace with a fixed time."""
+    return market_now()
+
+
+def _ledger(context: dict) -> ExecutionLedger:
+    return ExecutionLedger(context["ledger_path"])
+
+
+def _account_scope(context: dict) -> tuple[str, str] | None:
+    account = context["account_id"]
+    if not account:
+        _fail("an account id is required: pass --account-id or set MOOMOO_ACCOUNT_ID")
+        return None
+    return context["env"], account
+
+
+def _fail(message: str, code: int = 2) -> int:
+    """Report a refusal on stderr as well as the log, then return ``code``."""
+    logger.error("%s", message)
+    print(f"refused: {message}", file=sys.stderr)
+    return code
+
+
+def _print(payload: object) -> None:
+    print(json.dumps(payload, indent=2, sort_keys=True, default=str))
+
+
+def _cmd_status(args: argparse.Namespace, context: dict) -> int:
+    from core.wheel_runner import opaque_account_id
+
+    scope = _account_scope(context)
+    if scope is None:
+        return 2
+    env, account = scope
+    ledger = _ledger(context)
+    trading_day = _now_et().strftime("%Y-%m-%d")
+    _print(
+        {
+            "env": env,
+            "account": opaque_account_id(account),
+            "control_state": ledger.get_control_state(env, account),
+            "daily_stats": ledger.daily_stats(env, account, trading_day),
+            "approvals": ledger.list_approvals(env, account),
+            "active_orders": [record.to_dict() for record in ledger.list_active_orders(env, account)],
+            "recent_orders": [
+                record.to_dict() for record in ledger.list_recent_orders(env, account, limit=STATUS_RECENT_LIMIT)
+            ],
+        }
+    )
+    return 0
+
+
+def _cmd_kill(args: argparse.Namespace, context: dict) -> int:
+    scope = _account_scope(context)
+    if scope is None:
+        return 2
+    env, account = scope
+    _print({"control_state": _ledger(context).trip_kill_switch(env, account, str(args.kill))})
+    return 0
+
+
+def _cmd_unkill(args: argparse.Namespace, context: dict) -> int:
+    scope = _account_scope(context)
+    if scope is None:
+        return 2
+    env, account = scope
+    _print({"control_state": _ledger(context).clear_kill_switch(env, account)})
+    return 0
+
+
+def _cmd_approve(args: argparse.Namespace, context: dict) -> int:
+    scope = _account_scope(context)
+    if scope is None:
+        return 2
+    env, account = scope
+    approval = _ledger(context).approve_action(
+        env,
+        account,
+        str(args.approve),
+        revision=args.revision,
+        max_contracts=args.max_contracts,
+        note=args.note,
+    )
+    _print({"approval": approval})
+    return 0
+
+
+def _cmd_revoke(args: argparse.Namespace, context: dict) -> int:
+    scope = _account_scope(context)
+    if scope is None:
+        return 2
+    env, account = scope
+    revoked = _ledger(context).revoke_approval(env, account, str(args.revoke))
+    _print({"action_id": str(args.revoke), "revoked": revoked})
+    return 0
+
+
+def _cmd_probe(args: argparse.Namespace, context: dict) -> int:
+    result = run_simulate_probe(
+        host=context["host"],
+        port=context["port"],
+        security_firm=context["security_firm"],
+        account_id=context["account_id"],
+        sample_option_code=args.sample_code,
+        submit_test_order=bool(args.submit_test_order),
+    )
+    _print(result)
+    return 0 if result.get("ok") else 1
+
+
+def _cmd_cancel_all(args: argparse.Namespace, context: dict) -> int:
+    try:
+        broker = _broker(args, context)
+    except ValueError as exc:
+        return _fail(f"cancel-all refused: {exc}")
+    if not broker.connect():
+        return _fail(f"broker connect failed: {getattr(broker, 'last_error', None) or 'unknown error'}", 1)
+    try:
+        result = broker.cancel_all_orders()
+    finally:
+        broker.close()
+    _print({"ok": result.ok, "status": result.status, "error": result.error})
+    return 0 if result.ok else 1
+
+
+def _install_stop_handlers(stop_event: threading.Event) -> dict:
+    """Point SIGINT/SIGTERM at ``stop_event``; return the previous handlers."""
+
+    def handler(signum, _frame):
+        logger.info("Signal %s received; stopping after the current cycle.", signum)
+        stop_event.set()
+
+    previous: dict = {}
+    for name in ("SIGINT", "SIGTERM"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            previous[sig] = signal.signal(sig, handler)
+        except (ValueError, OSError):  # not the main thread: leave the default
+            continue
+    return previous
+
+
+def _restore_handlers(previous: dict) -> None:
+    for sig, handler in previous.items():
+        try:
+            signal.signal(sig, handler)
+        except (ValueError, OSError):
+            continue
+
+
+def _cmd_run(args: argparse.Namespace, context: dict) -> int:
+    try:
+        broker = _broker(args, context)
+    except ValueError as exc:
+        return _fail(f"execution refused: {exc}")
+    if not broker.connect():
+        return _fail(f"broker connect failed: {getattr(broker, 'last_error', None) or 'unknown error'}", 1)
+    try:
+        fetch_quote, fetch_positions = build_quote_and_position_fetchers(_connection(context))
+        engine = ExecutionEngine(
+            broker=broker,
+            ledger=_ledger(context),
+            limits=_limits(args),
+            fetch_quote=fetch_quote,
+            fetch_positions=fetch_positions,
+        )
+        daemon = ExecutionDaemon(
+            engine=engine,
+            snapshot_provider=_snapshot_provider(context),
+            refresh_provider=None,
+            lock_path=context["lock_path"],
+            webhook_url=args.webhook_url,
+            interval_sec=args.interval_sec,
+            now_et_fn=_now_et,
+        )
+        if args.once:
+            report = daemon.run_cycle()
+            _print(report.to_dict())
+            return 0 if report.status != "error" else 1
+        stop_event = threading.Event()
+        previous = _install_stop_handlers(stop_event)
+        try:
+            reports = daemon.run_loop(max_cycles=args.max_cycles, stop_event=stop_event)
+        finally:
+            _restore_handlers(previous)
+        _print([report.to_dict() for report in reports])
+        return 1 if any(report.status == "error" for report in reports) else 0
+    finally:
+        broker.close()
+
+
+COMMANDS = {
+    "status": _cmd_status,
+    "kill": _cmd_kill,
+    "unkill": _cmd_unkill,
+    "approve": _cmd_approve,
+    "revoke": _cmd_revoke,
+    "probe_sim": _cmd_probe,
+    "cancel_all": _cmd_cancel_all,
+    "once": _cmd_run,
+    "loop": _cmd_run,
+}
+
+
+def _selected_action(args: argparse.Namespace) -> str:
+    for name in COMMANDS:
+        if getattr(args, name, None):
+            return name
+    raise AssertionError("argparse guarantees one action flag")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run one operator action; return the process exit code."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    refusal = guard_arguments(args)
+    if refusal:
+        return _fail(refusal)
+    context = _context(args)
+    return COMMANDS[_selected_action(args)](args, context)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
