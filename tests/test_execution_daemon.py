@@ -705,7 +705,7 @@ def fake_open_d():
         "update_time": (MONDAY_ET - timedelta(seconds=20)).strftime("%Y-%m-%d %H:%M:%S"),
         "quote_fetched_at_utc": (NOW_UTC - timedelta(seconds=20)).isoformat(),
     }
-    return FakeConnection(positions={"US.AAPL261120P00150000": position}, quotes={"US.AAPL261120P00150000": quote})
+    return FakeConnection(positions={"US.AAPL261120P150000": position}, quotes={"US.AAPL261120P150000": quote})
 
 
 @pytest.fixture
@@ -753,7 +753,7 @@ def test_once_dry_run_executes_the_engine_and_records_the_intent(tmp_path, capsy
     assert broker.closed == 1
 
     recorded = ExecutionLedger(tmp_path / "once.db").list_recent_orders(ENV, ACCOUNT, limit=10)
-    assert [row.contract_code for row in recorded] == ["US.AAPL261120P00150000"]
+    assert [row.contract_code for row in recorded] == ["US.AAPL261120P150000"]
     assert recorded[0].state == "WORKING"
     assert once_environment.quote_calls and once_environment.portfolio_calls >= 1
 
@@ -852,7 +852,7 @@ def test_fetchers_expose_broker_shaped_positions_and_quotes():
             "expiration": PUT_EXP,
             "strike": 150.0,
             "avg_cost": 1.2,
-            "symbol": "US.AAPL261120P00150000",
+            "symbol": "US.AAPL261120P150000",
             "position": -1.0,
         }
     ]
@@ -899,7 +899,7 @@ def test_fetchers_compute_cash_available_for_csp_from_portfolio():
         "available_cash": 40_000.0,
         "available_cash_source": "us_cash",
         "positions": {
-            "US.AAPL261120P00150000": {
+            "US.AAPL261120P150000": {
                 "shares": -1,
                 "security_type": "OPT",
                 "option_type": "PUT",
@@ -915,7 +915,7 @@ def test_fetchers_compute_cash_available_for_csp_from_portfolio():
         "available_cash": 30_000.0,
         "available_cash_source": "usd_net_cash_power",
         "positions": {
-            "US.AAPL261120P00150000": {
+            "US.AAPL261120P150000": {
                 "shares": -1,
                 "security_type": "OPT",
                 "option_type": "PUT",
@@ -977,7 +977,7 @@ def test_kill_trips_both_simulate_and_real_and_resolve_order_clears_unknown(tmp_
         revision="rev1",
         verdict="CLOSE",
         ticker="AAPL",
-        contract_code="US.AAPL261120P00150000",
+        contract_code="US.AAPL261120P150000",
         side="BUY",
         qty=1,
         limit_price=0.5,

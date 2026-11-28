@@ -141,7 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--filled-qty", type=int, default=None, help="Filled quantity for --resolve-order")
     parser.add_argument("--avg-fill-price", type=float, default=None, help="Average fill price for --resolve-order")
-    parser.add_argument("--sample-code", default=None, help="Contract code for the probe, e.g. US.SPY260116P00500000")
+    parser.add_argument("--sample-code", default=None, help="Contract code for the probe, e.g. US.SPY261218P400000")
     parser.add_argument("--submit-test-order", action="store_true", help="Probe with one $0.01 test order, cancelled")
     return parser
 

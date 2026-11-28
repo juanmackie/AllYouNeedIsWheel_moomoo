@@ -87,7 +87,7 @@ _MAX_STRIKE_CENTS = 10**8
 
 
 def format_us_option_code(ticker: str, option_type: str, expiration: str, strike: float) -> str:
-    """``("AAPL", "PUT", "2026-09-18", 150.0)`` -> ``"US.AAPL260918P00150000"``."""
+    """``("AAPL", "PUT", "2026-09-18", 150.0)`` -> ``"US.AAPL260918P150000"``."""
     raw_ticker = str(ticker or "").strip()
     if raw_ticker[:3].upper() == "US.":
         raw_ticker = raw_ticker[3:]
@@ -113,8 +113,8 @@ def format_us_option_code(ticker: str, option_type: str, expiration: str, strike
         raise ValueError(f"invalid strike {strike!r}: expected a finite value greater than 0")
     cents = round(value * 1000)
     if not 0 < cents < _MAX_STRIKE_CENTS:
-        raise ValueError(f"invalid strike {strike!r}: outside the 8-digit Moomoo price format")
-    return f"US.{raw_ticker.upper()}{expiration_dt.strftime('%y%m%d')}{right}{cents:08d}"
+        raise ValueError(f"invalid strike {strike!r}: outside the Moomoo option price range")
+    return f"US.{raw_ticker.upper()}{expiration_dt.strftime('%y%m%d')}{right}{cents}"
 
 
 def normalize_moomoo_order_status(raw_status: str) -> str:

@@ -11,7 +11,7 @@ module never imports ``moomoo`` and never calls an SDK member directly.
 
 Usage::
 
-    python -m execution.probe --sample-code US.SPY260116P00500000 --submit-test-order
+    python -m execution.probe --account-id 228348 --sample-code US.SPY261218P400000 --submit-test-order
 """
 
 from __future__ import annotations
@@ -243,7 +243,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--sample-code",
         default=None,
-        help="US option contract code to probe, e.g. US.SPY261218P00400000",
+        help="US option contract code to probe, e.g. US.SPY261218P400000",
     )
     parser.add_argument(
         "--submit-test-order",
