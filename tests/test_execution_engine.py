@@ -1138,6 +1138,18 @@ def test_broker_exception_parks_the_order_as_unknown(broker, ledger):
     assert report.status == "completed"
 
 
+def test_ambiguous_broker_ok_without_order_id_trips_kill_switch(broker, ledger):
+    broker.place_limit_order = lambda _req: OrderSubmitResult(ok=True, order_id=None, status="UNKNOWN")
+    executor, view = close_setup(broker, ledger)
+
+    report = run(executor, view)
+
+    assert report.status == "halted" and report.killed is True
+    assert broker.cancel_all == 1
+    assert records(ledger)[0].state == "UNKNOWN"
+    assert ledger.get_control_state(ENV, ACCOUNT)["killed"] is True
+
+
 # --------------------------------------------------------------------------- #
 # Isolation from the Moomoo SDK
 # --------------------------------------------------------------------------- #

@@ -528,31 +528,21 @@ class ExecutionEngine:
             return _Result("skipped", "contract already has a live order", close_leg)
         check = self._revalidate(view, _roll_request(cycle, close_leg, open_leg), cycle)
         net = safe_float(check.get("net_credit"), None)
+        close_ask = safe_float((check.get("close_contract") or {}).get("ask"), 0.0) or 0.0
+        notional = max(abs(float(net or 0.0)), close_ask) * 100 * qty
         reason = (
             _blocker(check)
             or self._credit_blocker(net, "roll net credit")
             or self._price_blocker(close_leg, check.get("close_contract") or {}, buying=True)
             or self._price_blocker(open_leg, check.get("contract") or {}, buying=False)
-            or self._gate(cycle, qty, float(net or 0.0) * 100 * qty)
+            or self._gate(cycle, qty, notional)
         )
         if reason:
             return _Result("blocked", reason, close_leg)
         combo = tuple(
             ComboLeg(_leg_code(leg), str(leg.get("side") or "").upper(), qty) for leg in (close_leg, open_leg)
         )
-        return self._place(
-            cycle,
-            action,
-            "ROLL",
-            close_leg,
-            "roll_combo",
-            "BUY",
-            code,
-            qty,
-            net,
-            float(net or 0.0) * 100 * qty,
-            combo=combo,
-        )
+        return self._place(cycle, action, "ROLL", close_leg, "roll_combo", "BUY", code, qty, net, notional, combo=combo)
 
     def _roll_key(self, cycle: _Cycle, action: dict, leg_role: str) -> str:
         return make_intent_key(
@@ -863,12 +853,12 @@ class ExecutionEngine:
             self.ledger.transition(intent.intent_key, "REJECTED", error=message)
             return self._fail(cycle, message)
         order_id = getattr(result, "order_id", None)
-        self.ledger.transition(
-            intent.intent_key,
-            _ledger_state(getattr(result, "status", "")) or "UNKNOWN",
-            broker_order_id=order_id,
-            error="",
-        )
+        resolved = _ledger_state(getattr(result, "status", ""))
+        if not order_id or resolved is None:
+            reason = "broker returned an ambiguous submit result without order id or known status"
+            cycle.killed = self._ambiguous(intent, reason)
+            return "error", f"{reason} (kill switch tripped)", order_id
+        self.ledger.transition(intent.intent_key, resolved, broker_order_id=order_id, error="")
         self.ledger.reset_errors(self.env, self.account_id)
         cycle.orders_left -= 1
         cycle.notional_left -= float(intent.notional)
