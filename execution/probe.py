@@ -1,0 +1,238 @@
+"""SIMULATE-only Moomoo execution capability probe.
+
+``run_simulate_probe`` answers one question per check: can this OpenD account
+create, read, modify, and cancel an order -- and can it place a multi-leg
+(combo) order -- through :class:`execution.broker.MoomooExecutionBroker`?
+
+The probe is hard-wired to ``env="SIMULATE"``; there is no flag that reaches a
+REAL account. Every submitted order is cancelled in a ``finally`` block, with
+``cancel_all_orders`` as fallback. All SDK access goes through the broker: this
+module never imports ``moomoo`` and never calls an SDK member directly.
+
+Usage::
+
+    python -m execution.probe --sample-code US.SPY260116P00500000 --submit-test-order
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from typing import Any, Sequence
+
+from execution.broker import (
+    ComboLeg,
+    ComboOrderRequest,
+    MoomooExecutionBroker,
+    OrderRequest,
+)
+
+PROBE_REMARK = "ayniwheel-probe"
+PROBE_LIMIT_PRICE = 0.01
+PROBE_MODIFY_PRICE = 0.02
+PROBE_COMBO_NET_PRICE = 0.01
+
+
+def _record(checks: dict[str, dict[str, Any]], name: str, ok: bool, detail: object) -> None:
+    checks[name] = {"ok": bool(ok), "detail": str(detail)}
+
+
+def _submit_detail(result: Any) -> str:
+    if getattr(result, "ok", False):
+        return f"order_id={getattr(result, 'order_id', None)} status={getattr(result, 'status', '')}"
+    return str(getattr(result, "error", None) or getattr(result, "status", "submit failed"))
+
+
+def _order_detail(order: Any) -> str:
+    if order is None:
+        return "order not found after submit"
+    return f"status={order.status} raw_status={order.raw_status} qty={order.qty} filled={order.filled_qty}"
+
+
+def _cancel_test_order(broker: Any, order_id: str | None, checks: dict[str, dict[str, Any]]) -> None:
+    """Cancel ``order_id``; fall back to cancel-all so no probe order survives."""
+    detail = ""
+    ok = False
+    if order_id:
+        try:
+            result = broker.cancel_order(order_id)
+            ok = bool(result.ok)
+            detail = _submit_detail(result)
+        except Exception as exc:
+            detail = f"cancel_order error: {exc}"
+    if not ok:
+        try:
+            fallback = broker.cancel_all_orders()
+            ok = bool(fallback.ok)
+            detail = f"{detail}; fallback cancel_all_orders: {_submit_detail(fallback)}"
+        except Exception as exc:
+            detail = f"{detail}; fallback cancel_all_orders error: {exc}"
+    _record(checks, "cancel_order", ok, detail)
+
+
+def _probe_limit_order(broker: Any, sample_option_code: str, checks: dict[str, dict[str, Any]]) -> None:
+    order_id: str | None = None
+    placed = False
+    try:
+        submit = broker.place_limit_order(
+            OrderRequest(
+                contract_code=sample_option_code,
+                side="BUY",
+                qty=1,
+                limit_price=PROBE_LIMIT_PRICE,
+                remark=PROBE_REMARK,
+            )
+        )
+        placed = bool(submit.ok)
+        _record(checks, "place_limit_order", submit.ok, _submit_detail(submit))
+        if not placed:
+            return
+        order_id = submit.order_id
+        try:
+            order = broker.get_order(order_id) if order_id else None
+            _record(checks, "get_order", order is not None, _order_detail(order))
+        except Exception as exc:
+            _record(checks, "get_order", False, exc)
+        try:
+            modify = broker.modify_limit_order(order_id, qty=1, limit_price=PROBE_MODIFY_PRICE)
+            _record(checks, "modify_limit_order", modify.ok, _submit_detail(modify))
+        except Exception as exc:
+            _record(checks, "modify_limit_order", False, exc)
+    except Exception as exc:
+        _record(checks, "place_limit_order", False, exc)
+    finally:
+        if placed:
+            _cancel_test_order(broker, order_id, checks)
+
+
+def _coerce_legs(raw_legs: Sequence[Any]) -> tuple[ComboLeg, ...]:
+    legs: list[ComboLeg] = []
+    for item in raw_legs:
+        if isinstance(item, ComboLeg):
+            legs.append(item)
+            continue
+        contract_code, side, qty = item
+        legs.append(ComboLeg(contract_code=str(contract_code), side=str(side).upper(), qty=int(qty)))
+    return tuple(legs)
+
+
+def _probe_combo_order(broker: Any, combo_legs: Sequence[Any], checks: dict[str, dict[str, Any]]) -> None:
+    order_id: str | None = None
+    placed = False
+    try:
+        request = ComboOrderRequest(
+            legs=_coerce_legs(combo_legs),
+            net_limit_price=PROBE_COMBO_NET_PRICE,
+            qty=1,
+            remark=PROBE_REMARK,
+        )
+        submit = broker.place_combo_limit_order(request)
+        placed = bool(submit.ok)
+        order_id = submit.order_id
+        _record(checks, "combo_order", submit.ok, _submit_detail(submit))
+    except Exception as exc:
+        _record(checks, "combo_order", False, exc)
+    finally:
+        if placed:
+            _cancel_test_order(broker, order_id, checks)
+
+
+def _recommendations(checks: dict[str, dict[str, Any]]) -> list[str]:
+    combo = checks.get("combo_order")
+    if combo is None:
+        return ["combo capability not probed: pass combo legs with submit_test_order=True"]
+    if combo["ok"]:
+        return ["use net combo orders (place_combo_limit_order) for rolls: combo placement works"]
+    return ["combo orders unavailable: use legged rolls (separate close and open limit orders)"]
+
+
+def _result(checks: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "ok": bool(checks) and all(check["ok"] for check in checks.values()),
+        "env": "SIMULATE",
+        "checks": checks,
+        "recommendations": _recommendations(checks),
+    }
+
+
+def run_simulate_probe(
+    *,
+    host: str = "127.0.0.1",
+    port: int = 11111,
+    security_firm: str = "FUTUSECURITIES",
+    account_id: str = "",
+    sample_option_code: str | None = None,
+    submit_test_order: bool = False,
+    combo_legs: Sequence[Any] | None = None,
+    broker_factory: Any = None,
+) -> dict[str, Any]:
+    """Probe the SIMULATE execution surface and return a structured report."""
+    factory = broker_factory or MoomooExecutionBroker
+    broker = factory(
+        host=host,
+        port=port,
+        security_firm=security_firm,
+        account_id=account_id,
+        env="SIMULATE",
+        dry_run=False,
+        enable_combo_orders=True,
+    )
+    checks: dict[str, dict[str, Any]] = {}
+    try:
+        connected = broker.connect()
+        connect_detail = (
+            f"account_id={broker.account_id}"
+            if connected
+            else (getattr(broker, "last_error", None) or "connect failed")
+        )
+        _record(checks, "connect", connected, connect_detail)
+        if not connected:
+            return _result(checks)
+
+        try:
+            open_orders = broker.list_open_orders()
+            _record(checks, "list_open_orders", True, f"{len(open_orders)} open order(s)")
+        except Exception as exc:
+            _record(checks, "list_open_orders", False, exc)
+
+        if submit_test_order and sample_option_code:
+            _probe_limit_order(broker, str(sample_option_code).strip(), checks)
+        if submit_test_order and combo_legs:
+            _probe_combo_order(broker, combo_legs, checks)
+        return _result(checks)
+    finally:
+        broker.close()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Probe Moomoo SIMULATE execution capability (never touches a REAL account)."
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="OpenD host")
+    parser.add_argument("--port", type=int, default=11111, help="OpenD port")
+    parser.add_argument("--account-id", default="", help="SIMULATE account id to probe")
+    parser.add_argument(
+        "--sample-code",
+        default=None,
+        help="US option contract code to probe, e.g. US.SPY260116P00500000",
+    )
+    parser.add_argument(
+        "--submit-test-order",
+        action="store_true",
+        help="Submit a $0.01 test order, then cancel it (needs --sample-code)",
+    )
+    args = parser.parse_args(argv)
+
+    result = run_simulate_probe(
+        host=args.host,
+        port=args.port,
+        account_id=args.account_id,
+        sample_option_code=args.sample_code,
+        submit_test_order=args.submit_test_order,
+    )
+    print(json.dumps(result, indent=2))
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
