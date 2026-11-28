@@ -3196,7 +3196,23 @@ class TestCspTailRiskGate(unittest.TestCase):
         }
 
     @staticmethod
-    def _option(strike=90.0, bid=2.0, dte=37, exp_str="20261127", security_type="stock"):
+    def _exp(dte):
+        """Expiration code ``dte`` days from today.
+
+        Hardcoded expirations age into the past, and scoring then drops the
+        candidate, so the contract must always expire in the future.
+        """
+        return (datetime.now() + timedelta(days=dte)).strftime("%Y%m%d")
+
+    @staticmethod
+    def _earnings_date(days):
+        """Earnings date ``days`` from today in the broker's ISO format."""
+        return (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
+
+    @staticmethod
+    def _option(strike=90.0, bid=2.0, dte=37, exp_str=None, security_type="stock"):
+        if exp_str is None:
+            exp_str = TestCspTailRiskGate._exp(dte)
         return {
             "strike": strike,
             "expiration": exp_str,
@@ -3233,7 +3249,7 @@ class TestCspTailRiskGate(unittest.TestCase):
             "days_to_earnings": 400,
             "earnings_date": "2028-01-01",
         }
-        evidence = self._evidence((37, "20261127", [self._option(security_type="etf")]))
+        evidence = self._evidence((37, self._exp(37), [self._option(security_type="etf")]))
 
         picks = self._score("SOXL", evidence)
 
@@ -3249,21 +3265,22 @@ class TestCspTailRiskGate(unittest.TestCase):
             )
 
     def test_stock_with_earnings_inside_expiry_is_research_only(self):
+        earnings_date = self._earnings_date(5)
         self.iv_earnings.get_earnings_info.return_value = {
             "fetch_status": "success",
             "days_to_earnings": 5,
-            "earnings_date": "2026-10-28",
+            "earnings_date": earnings_date,
         }
-        picks = self._score("AAPL", self._evidence((37, "20261127", [self._option()])))
+        picks = self._score("AAPL", self._evidence((37, self._exp(37), [self._option()])))
 
         self.assertEqual(picks[0]["risk_gate"], "earnings_before_expiry")
         self.assertTrue(picks[0]["research_only"])
         self.assertFalse(picks[0]["copy_eligible"])
-        self.assertIn("Research-only: earnings on 2026-10-28 fall before expiry", picks[0]["warnings"])
+        self.assertIn(f"Research-only: earnings on {earnings_date} fall before expiry", picks[0]["warnings"])
 
     def test_stock_with_unknown_earnings_is_research_only(self):
         self.iv_earnings.get_earnings_info.return_value = {}
-        picks = self._score("AAPL", self._evidence((37, "20261127", [self._option()])))
+        picks = self._score("AAPL", self._evidence((37, self._exp(37), [self._option()])))
 
         self.assertEqual(picks[0]["risk_gate"], "earnings_unknown")
         self.assertTrue(picks[0]["research_only"])
@@ -3273,7 +3290,7 @@ class TestCspTailRiskGate(unittest.TestCase):
 
     def test_cash_short_gated_pick_keeps_the_warning_but_is_never_a_roll_target(self):
         self.iv_earnings.get_earnings_info.return_value = {}
-        evidence = self._evidence((37, "20261127", [self._option()]))
+        evidence = self._evidence((37, self._exp(37), [self._option()]))
 
         picks = self.engine._score_watchlist_csp_evidence(evidence, "AAPL", {"cash_available_for_csp": 500})
 
@@ -3290,7 +3307,7 @@ class TestCspTailRiskGate(unittest.TestCase):
             "days_to_earnings": 400,
             "earnings_date": "2028-01-01",
         }
-        picks = self._score("AAPL", self._evidence((37, "20261127", [self._option()])))
+        picks = self._score("AAPL", self._evidence((37, self._exp(37), [self._option()])))
 
         self.assertTrue(picks[0]["copy_eligible"])
         self.assertFalse(picks[0].get("research_only", False))
@@ -3300,15 +3317,17 @@ class TestCspTailRiskGate(unittest.TestCase):
         self.iv_earnings.get_earnings_info.return_value = {
             "fetch_status": "success",
             "days_to_earnings": 20,
-            "earnings_date": "2026-11-12",
+            "earnings_date": self._earnings_date(20),
         }
         # The 10-DTE put is event_safe (earnings after its expiry). The 37-DTE put is
         # gated because earnings fall inside its expiry, yet it has the higher velocity.
-        safe = self._option(bid=1.0, dte=10, exp_str="20261102")
-        gated = self._option(bid=5.0, dte=37, exp_str="20261127")
-        picks = self._score("AAPL", self._evidence((10, "20261102", [safe]), (37, "20261127", [gated])))
+        safe_exp = self._exp(10)
+        gated_exp = self._exp(37)
+        safe = self._option(bid=1.0, dte=10, exp_str=safe_exp)
+        gated = self._option(bid=5.0, dte=37, exp_str=gated_exp)
+        picks = self._score("AAPL", self._evidence((10, safe_exp, [safe]), (37, gated_exp, [gated])))
 
-        self.assertEqual([p["expiration"] for p in picks], ["20261102", "20261127"])
+        self.assertEqual([p["expiration"] for p in picks], [safe_exp, gated_exp])
         self.assertFalse(picks[0].get("research_only", False))
         self.assertTrue(picks[1]["research_only"])
         self.assertGreater(picks[1]["capital_velocity_per_day"], picks[0]["capital_velocity_per_day"])

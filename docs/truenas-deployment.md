@@ -51,6 +51,21 @@ EXECUTION_HEARTBEAT_SEC=3600
    ```
 3. If OpenD prompts for an interactive verification code on first login, run OpenD interactively once (`docker compose run --rm -it opend`) or inspect/send via its local telnet port (`127.0.0.1:22222` inside `ayniwheel-opend`). Once trusted, `/data/opend` preserves the session across rebuilds.
 
+## Verify the HTTP contract (no Docker needed)
+
+`verification/stack_smoke.py` starts the dashboard and the execution monitor on loopback with temporary state and a stand-in OpenD listener, then checks over real HTTP that:
+
+- `GET /health` answers without a token and reports real OpenD reachability, and returns `503` while OpenD is unreachable or the daemon heartbeat is stale;
+- an untrusted `Host` header is refused with `403`;
+- `WHEEL_AUTH_TOKEN` is required on every path except `GET /health` (loopback included), with HTTP Basic and Bearer both accepted;
+- the monitor page renders and the account id is redacted.
+
+```bash
+uv run python verification/stack_smoke.py
+```
+
+Run it on the TrueNAS host before the first trial, and again on another machine to confirm the deployed Tailscale endpoints answer the same way.
+
 ## Monitoring
 
 - **Wheel Dashboard**: `https://<TS_HOSTNAME>.<your-tailnet>.ts.net`
