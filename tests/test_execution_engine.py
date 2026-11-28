@@ -57,6 +57,7 @@ class FakeBroker:
         self.combos: list = []
         self.list_calls = 0
         self.cancel_all = 0
+        self.cancelled: list[str] = []
         self.reject = False
         self.list_error: Exception | None = None
         self.get_error: Exception | None = None
@@ -95,7 +96,8 @@ class FakeBroker:
         raise AssertionError("the engine must never modify an order")
 
     def cancel_limit_order(self, order_id: str) -> OrderSubmitResult:
-        raise AssertionError("the engine must never cancel a single order")
+        self.cancelled.append(order_id)
+        return OrderSubmitResult(ok=True, order_id=order_id, status="CANCELLED")
 
     def cancel_all_orders(self) -> OrderSubmitResult:
         self.cancel_all += 1
@@ -1095,6 +1097,34 @@ def test_combo_roll_is_blocked_when_it_no_longer_pays_a_credit(broker, ledger):
 # Circuit breaker
 # --------------------------------------------------------------------------- #
 def test_consecutive_errors_halt_the_cycle_and_cancel_working_orders(broker, ledger):
+    existing, _ = ledger.reserve_intent(
+        env=ENV,
+        account_id=ACCOUNT,
+        run_id="prior-run",
+        action_id="PRIOR:PUT:100",
+        revision="r0",
+        verdict="CLOSE",
+        ticker="AAPL",
+        contract_code=format_us_option_code("AAPL", "PUT", PUT_EXP, 100.0),
+        side="BUY",
+        qty=1,
+        limit_price=0.25,
+        notional=25.0,
+        trading_day="2026-10-25",
+    )
+    ledger.transition(existing.intent_key, "WORKING", broker_order_id="DESK-WORKING-1")
+    broker.open_orders.append(
+        BrokerOrder(
+            order_id="DESK-WORKING-1",
+            contract_code=existing.contract_code,
+            side="BUY",
+            qty=1,
+            filled_qty=0,
+            price=0.25,
+            avg_fill_price=None,
+            status="WORKING",
+        )
+    )
     broker.reject = True
     quotes = Quotes(
         [("AAPL", "PUT", 150.0, 0.30, 0.40), ("AAPL", "PUT", 145.0, 0.30, 0.40), ("AAPL", "PUT", 140.0, 0.30, 0.40)]
@@ -1121,9 +1151,10 @@ def test_consecutive_errors_halt_the_cycle_and_cancel_working_orders(broker, led
 
     assert report.status == "halted" and report.killed is True
     assert report.errors == 3 and len(report.outcomes) == 3
-    assert broker.cancel_all == 1
+    assert broker.cancelled == ["DESK-WORKING-1"]
+    assert broker.cancel_all == 0
     assert ledger.get_control_state(ENV, ACCOUNT)["killed"] is True
-    assert all(record.state == "REJECTED" for record in records(ledger))
+    assert all(record.state == "REJECTED" for record in records(ledger) if record.run_id == RUN_ID)
 
 
 def test_broker_exception_parks_the_order_as_unknown(broker, ledger):
@@ -1145,9 +1176,35 @@ def test_ambiguous_broker_ok_without_order_id_trips_kill_switch(broker, ledger):
     report = run(executor, view)
 
     assert report.status == "halted" and report.killed is True
-    assert broker.cancel_all == 1
+    assert broker.cancel_all == 0
     assert records(ledger)[0].state == "UNKNOWN"
     assert ledger.get_control_state(ENV, ACCOUNT)["killed"] is True
+
+
+def test_combo_roll_enforces_cash_coverage_and_daily_notional(broker, ledger):
+    executor, view = roll_setup(broker, ledger, combo=True, cash=1_000.0)
+    report = run(executor, view)
+    assert report.outcomes[0].status == "blocked"
+    assert "cash-secured put needs" in report.outcomes[0].reason
+    assert broker.combos == []
+
+    executor_cap, view_cap = roll_setup(
+        broker, ledger, combo=True, cash=40_000.0, limits=RiskLimits(max_daily_notional=10_000.0)
+    )
+    report_cap = run(executor_cap, view_cap)
+    assert report_cap.outcomes[0].status == "blocked"
+    assert "daily budget" in report_cap.outcomes[0].reason
+    assert broker.combos == []
+
+
+def test_dispatch_exception_is_contained_and_recorded(broker, ledger, monkeypatch):
+    executor, view = close_setup(broker, ledger)
+    monkeypatch.setattr(executor, "_dispatch", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
+    report = run(executor, view)
+    assert report.status == "completed"
+    assert report.errors == 1
+    assert report.outcomes[0].status == "error"
+    assert "dispatch error" in report.outcomes[0].reason
 
 
 # --------------------------------------------------------------------------- #

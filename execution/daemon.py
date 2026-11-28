@@ -23,6 +23,7 @@ import math
 import os
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -138,6 +139,17 @@ def _response_status(response: Any) -> int:
         return 0
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP 3xx redirects so a webhook cannot downgrade or pivot to an internal host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"redirect refused ({msg})", headers, fp)
+
+
+def _default_open(request: urllib.request.Request, *, timeout: float):
+    return urllib.request.build_opener(_NoRedirectHandler()).open(request, timeout=timeout)
+
+
 def notify_webhook(
     url: str,
     payload: dict,
@@ -147,7 +159,7 @@ def notify_webhook(
 ) -> bool:
     """POST ``payload`` as JSON; return True on 2xx. Never raises.
 
-    A refused target, a DNS failure, a timeout, or an error status all return
+    A refused target, redirect, DNS failure, timeout, or error status all return
     False, because a notification failure must never stop the desk.
     """
     if not webhook_target_allowed(url):
@@ -160,7 +172,7 @@ def notify_webhook(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    open_fn = opener or urllib.request.urlopen
+    open_fn = opener or _default_open
     response = None
     try:
         response = open_fn(request, timeout=timeout)
@@ -306,7 +318,21 @@ class ExecutionDaemon:
             report = self._report("error", f"snapshot refresh failed: {exc}", errors=1)
             self._notify(report)
             return report
-        report = self.engine.run_once(snapshot, now_et=now_et, now_utc=now_utc)
+        try:
+            report = self.engine.run_once(snapshot, now_et=now_et, now_utc=now_utc)
+        except Exception as exc:
+            control = self.engine.ledger.record_error(
+                self.engine.env,
+                self.engine.account_id,
+                f"cycle error: {exc}",
+                max_consecutive_errors=self.engine.limits.max_consecutive_errors,
+            )
+            report = self._report(
+                "killed" if control.get("killed") else "error",
+                f"execution cycle error: {exc}",
+                killed=bool(control.get("killed")),
+                errors=1,
+            )
         self._notify(report)
         return report
 

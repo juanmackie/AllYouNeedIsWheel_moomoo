@@ -20,6 +20,7 @@ import argparse
 import json
 from typing import Any, Sequence
 
+from core.wheel_runner import opaque_account_id
 from execution.broker import (
     ComboLeg,
     ComboOrderRequest,
@@ -187,7 +188,7 @@ def run_simulate_probe(
     try:
         connected = broker.connect()
         connect_detail = (
-            f"account_id={broker.account_id}"
+            f"account={opaque_account_id(broker.account_id)}"
             if connected
             else (getattr(broker, "last_error", None) or "connect failed")
         )

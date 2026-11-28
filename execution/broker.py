@@ -71,6 +71,8 @@ _STATUS_MAP: dict[str, str] = {
     "SUBMITTING": STATUS_WORKING,
     "WAITING_SUBMIT": STATUS_WORKING,
     "UNSUBMITTED": STATUS_WORKING,
+    "CANCELLING_PART": STATUS_WORKING,
+    "CANCELLING_ALL": STATUS_WORKING,
     "CANCELLED_ALL": STATUS_CANCELLED,
     "CANCELLED_PART": STATUS_CANCELLED,
     "DELETED": STATUS_CANCELLED,
@@ -605,7 +607,12 @@ class MoomooExecutionBroker:
     def _submitted(data: Any, secret: str) -> OrderSubmitResult:
         records = _frame_records(data)
         if not records:
-            return _failed("submitted order was not returned by the broker", secret)
+            return OrderSubmitResult(
+                ok=True,
+                order_id=None,
+                status=STATUS_UNKNOWN,
+                error=_scrub("submitted order was not returned by the broker", secret),
+            )
         row = records[0]
         return OrderSubmitResult(
             ok=True,

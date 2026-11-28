@@ -553,6 +553,7 @@ def test_status_reports_the_ledger_state_without_broker_calls(tmp_path, capsys):
     assert set(payload) == {
         "env",
         "account",
+        "ledger_path",
         "control_state",
         "daily_stats",
         "approvals",
@@ -735,9 +736,13 @@ def run_once(tmp_path, capsys, *extra):
 def test_once_dry_run_executes_the_engine_and_records_the_intent(tmp_path, capsys, once_environment):
     code, captured = run_once(tmp_path, capsys)
     assert code == 0, captured.err
+    from core.wheel_runner import opaque_account_id
+
     report = json.loads(captured.out)
     assert report["status"] == "completed"
-    assert report["env"] == ENV and report["account_id"] == ACCOUNT
+    assert (
+        report["env"] == ENV and report["account_id"] == opaque_account_id(ACCOUNT) and report["account_id"] != ACCOUNT
+    )
     assert report["submitted"] == 1 and report["errors"] == 0
     assert report["outcomes"][0]["verdict"] == "CLOSE"
 
@@ -952,3 +957,73 @@ def test_loop_enables_auto_refresh_by_default_and_uses_resolved_account(
     assert len(seen_contexts) == 1 and seen_contexts[0]["account_id"] == ACCOUNT
     reports = json.loads(captured.out)
     assert len(reports) == 1 and reports[0]["submitted"] == 1
+
+
+def test_kill_trips_both_simulate_and_real_and_resolve_order_clears_unknown(tmp_path, capsys):
+    ledger_path = tmp_path / "cli.db"
+    code, payload, _ = cli(tmp_path, capsys, "--kill", "emergency")
+    assert code == 0
+    assert payload["control_states"]["SIMULATE"]["killed"] is True
+    assert payload["control_states"]["REAL"]["killed"] is True
+    assert ACCOUNT not in json.dumps(payload)
+
+    ledger = ExecutionLedger(ledger_path)
+    order, _ = ledger.reserve_intent(
+        env=ENV,
+        account_id=ACCOUNT,
+        run_id="r1",
+        action_id="act-unk",
+        revision="rev1",
+        verdict="CLOSE",
+        ticker="AAPL",
+        contract_code="US.AAPL261120P00150000",
+        side="BUY",
+        qty=1,
+        limit_price=0.5,
+        notional=50.0,
+        trading_day="2026-10-26",
+    )
+    ledger.transition(order.intent_key, "UNKNOWN", error="ambiguous")
+
+    code, resolved, _ = cli(tmp_path, capsys, "--resolve-order", order.intent_key, "--resolve-state", "CANCELLED")
+    assert code == 0
+    assert resolved["order"]["state"] == "CANCELLED"
+    assert resolved["order"]["account_id"] != ACCOUNT
+    assert ledger.get_order(order.intent_key).state == "CANCELLED"
+
+
+def test_default_ledger_and_db_paths_are_anchored_to_repo_root(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    args = run_execution.build_parser().parse_args(["--status", "--account-id", ACCOUNT])
+    ctx = run_execution._context(args)
+    assert Path(ctx["ledger_path"]).parent == run_execution.REPO_ROOT
+    assert Path(ctx["db_path"]).is_absolute()
+
+
+def test_daemon_run_cycle_contains_engine_exception_and_notifies(ledger):
+    broker = FakeExecutionBroker(env=ENV, account_id=ACCOUNT, dry_run=True)
+    engine = ExecutionEngine(broker=broker, ledger=ledger, limits=RiskLimits(max_consecutive_errors=2))
+    engine.run_once = lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("sqlite locked"))
+    sent = []
+    daemon = ExecutionDaemon(
+        engine=engine,
+        snapshot_provider=lambda: fresh_snapshot(),
+        webhook_url="https://hooks.example.test/wheel",
+        now_et_fn=lambda: MONDAY_ET,
+        notify_fn=lambda url, payload: sent.append(payload) or True,
+    )
+    report = daemon.run_cycle()
+    assert report.status == "error" and report.errors == 1
+    assert len(sent) == 1 and ACCOUNT not in json.dumps(sent[0])
+
+
+def test_webhook_no_redirect_handler_refuses_3xx():
+    import urllib.error
+    import urllib.request
+
+    from execution.daemon import _NoRedirectHandler
+
+    handler = _NoRedirectHandler()
+    req = urllib.request.Request("https://hooks.example.test/wheel", method="POST")
+    with pytest.raises(urllib.error.HTTPError):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://169.254.169.254/latest")

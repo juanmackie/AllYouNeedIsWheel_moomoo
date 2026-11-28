@@ -425,16 +425,28 @@ class ExecutionEngine:
         for action in view.get("next_actions") or []:
             if not isinstance(action, dict):
                 continue
-            outcomes.extend(self._dispatch(view, action, cycle))
+            try:
+                outcomes.extend(self._dispatch(view, action, cycle))
+            except Exception as exc:
+                verdict = str(action.get("verdict") or "").strip().upper()
+                cycle.killed = self._note_error(f"dispatch error: {exc}")
+                outcomes.append(self._outcome(action, verdict, _Result("error", f"dispatch error: {exc}")))
             if cycle.killed:
-                try:
-                    self.broker.cancel_all_orders()
-                except Exception as exc:  # pragma: no cover - broker already failing
-                    self._note_error(f"cancel all orders failed: {exc}")
+                self._cancel_ledger_orders()
                 return report(
-                    "halted", "circuit breaker tripped; working orders cancelled", outcomes=outcomes, killed=True
+                    "halted", "circuit breaker tripped; ledger working orders cancelled", outcomes=outcomes, killed=True
                 )
         return report("completed", f"{len(outcomes)} action(s) evaluated", outcomes=outcomes)
+
+    def _cancel_ledger_orders(self) -> None:
+        """Cancel only working orders owned by this desk's ledger, never unrelated manual orders."""
+        for record in self.ledger.list_active_orders(self.env, self.account_id):
+            if not record.broker_order_id or record.state not in ("WORKING", "PARTIAL"):
+                continue
+            try:
+                self.broker.cancel_limit_order(record.broker_order_id)
+            except Exception as exc:  # pragma: no cover - broker already failing
+                self._note_error(f"cancel ledger order failed: {exc}")
 
     def _new_cycle(self, run: dict, open_orders: list, now_et: datetime, now_utc: datetime) -> _Cycle:
         active = self.ledger.list_active_orders(self.env, self.account_id)
@@ -528,14 +540,19 @@ class ExecutionEngine:
             return _Result("skipped", "contract already has a live order", close_leg)
         check = self._revalidate(view, _roll_request(cycle, close_leg, open_leg), cycle)
         net = safe_float(check.get("net_credit"), None)
-        close_ask = safe_float((check.get("close_contract") or {}).get("ask"), 0.0) or 0.0
-        notional = max(abs(float(net or 0.0)), close_ask) * 100 * qty
+        close_quote = check.get("close_contract") or {}
+        open_quote = check.get("contract") or {}
+        close_ask = safe_float(close_quote.get("ask"), 0.0) or 0.0
+        open_strike = safe_float(open_leg.get("strike"), 0.0) or 0.0
+        notional = max(abs(float(net or 0.0)), close_ask, open_strike) * 100 * qty
         reason = (
             _blocker(check)
             or self._credit_blocker(net, "roll net credit")
-            or self._price_blocker(close_leg, check.get("close_contract") or {}, buying=True)
-            or self._price_blocker(open_leg, check.get("contract") or {}, buying=False)
+            or self._spread_blocker(open_quote)
+            or self._price_blocker(close_leg, close_quote, buying=True)
+            or self._price_blocker(open_leg, open_quote, buying=False)
             or self._gate(cycle, qty, notional)
+            or (self._cover(view, open_leg, open_quote, qty, notional, cycle) if _right(open_leg) == "PUT" else "")
         )
         if reason:
             return _Result("blocked", reason, close_leg)

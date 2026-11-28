@@ -227,7 +227,9 @@ def test_format_us_option_code_rejects_invalid_input(args):
         ("FAILED", "REJECTED"),
         ("SUBMIT_FAILED", "REJECTED"),
         ("TIMEOUT", "REJECTED"),
-        ("CANCELLING_ALL", "UNKNOWN"),
+        ("CANCELLING_ALL", "WORKING"),
+        ("CANCELLING_PART", "WORKING"),
+        ("UNRECOGNIZED_STATUS", "UNKNOWN"),
         ("", "UNKNOWN"),
         (None, "UNKNOWN"),
     ],
@@ -754,3 +756,17 @@ def test_probe_module_never_imports_the_sdk():
     imported = [alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names]
     imported += [node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
     assert [name for name in imported if name.startswith("moomoo")] == []
+
+
+def test_submitted_empty_ret_ok_payload_returns_unknown_not_rejected():
+    result = MoomooExecutionBroker._submitted([], "")
+    assert result.ok is True
+    assert result.order_id is None
+    assert result.status == "UNKNOWN"
+
+
+def test_probe_connect_detail_uses_opaque_account_not_raw_account_id():
+    ctx = FakeTradeContext(accounts=[account("987654321")])
+    result = run_simulate_probe(broker_factory=_probe_broker_factory(ctx))
+    assert result["ok"] is True
+    assert "987654321" not in result["checks"]["connect"]["detail"]

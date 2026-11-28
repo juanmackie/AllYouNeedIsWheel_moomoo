@@ -31,6 +31,7 @@ import sys
 import threading
 from datetime import datetime
 from logging import getLogger
+from pathlib import Path
 
 from core.utils import market_now, safe_float
 from execution.broker import MoomooExecutionBroker, format_us_option_code
@@ -40,10 +41,12 @@ from execution.ledger import ExecutionLedger
 from execution.probe import run_simulate_probe
 
 logger = getLogger(__name__)
+REPO_ROOT = Path(__file__).resolve().parent
 ENV_SIMULATE = "SIMULATE"
 ENV_REAL = "REAL"
 DEFAULT_LEDGER_PATH = "execution_ledger.db"
 STATUS_RECENT_LIMIT = 20
+RESOLVABLE_STATES = ("CANCELLED", "FILLED")
 
 
 # --------------------------------------------------------------------------- #
@@ -88,6 +91,9 @@ def build_parser() -> argparse.ArgumentParser:
     action.add_argument("--cancel-all", action="store_true", help="Cancel every open order for the account")
     action.add_argument("--approve", metavar="ACTION_ID", help="Approve one published action")
     action.add_argument("--revoke", metavar="ACTION_ID", help="Revoke one approval")
+    action.add_argument(
+        "--resolve-order", metavar="INTENT_KEY", help="Resolve an UNKNOWN ledger order after broker check"
+    )
 
     parser.add_argument("--host", default=None, help="OpenD host (default: connection config)")
     parser.add_argument("--port", type=int, default=None, help="OpenD port (default: connection config)")
@@ -130,6 +136,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--note", default="", help="Operator note stored with an approval")
     parser.add_argument("--revision", default=None, help="Pin an approval to one action revision")
+    parser.add_argument(
+        "--resolve-state", choices=RESOLVABLE_STATES, default=None, help="Terminal state for --resolve-order"
+    )
+    parser.add_argument("--filled-qty", type=int, default=None, help="Filled quantity for --resolve-order")
+    parser.add_argument("--avg-fill-price", type=float, default=None, help="Average fill price for --resolve-order")
     parser.add_argument("--sample-code", default=None, help="Contract code for the probe, e.g. US.SPY260116P00500000")
     parser.add_argument("--submit-test-order", action="store_true", help="Probe with one $0.01 test order, cancelled")
     return parser
@@ -151,21 +162,32 @@ def make_pin_provider():
     return lambda: getpass.getpass("Moomoo trade PIN: ")
 
 
+def _resolve_local_path(value: str | Path) -> str:
+    """Anchor relative DB/ledger/lock paths to the repo root so CWD never splits the desk."""
+    path = Path(value)
+    if path.is_absolute():
+        return str(path)
+    return str((REPO_ROOT / path).resolve())
+
+
 def _context(args: argparse.Namespace) -> dict:
     from config import Config
 
     config = Config()
     env = ENV_REAL if args.realmoney else ENV_SIMULATE
-    ledger_path = args.ledger_path or os.environ.get("EXECUTION_LEDGER_PATH") or DEFAULT_LEDGER_PATH
+    raw_ledger = args.ledger_path or os.environ.get("EXECUTION_LEDGER_PATH") or DEFAULT_LEDGER_PATH
+    ledger_path = _resolve_local_path(raw_ledger)
+    db_path = _resolve_local_path(args.db_path or str(config.get("db_path") or "options.db"))
+    lock_path = _resolve_local_path(args.lock_path) if args.lock_path else f"{ledger_path}.daemon.lock"
     return {
         "env": env,
         "host": args.host or str(config.get("host") or "127.0.0.1"),
         "port": int(args.port or config.get("port") or 11111),
         "security_firm": str(config.get("security_firm") or "FUTUSECURITIES"),
         "account_id": str(args.account_id or config.get("account_id") or "").strip(),
-        "db_path": args.db_path or str(config.get("db_path") or "options.db"),
-        "ledger_path": str(ledger_path),
-        "lock_path": args.lock_path or f"{ledger_path}.daemon.lock",
+        "db_path": db_path,
+        "ledger_path": ledger_path,
+        "lock_path": lock_path,
     }
 
 
@@ -177,6 +199,8 @@ def guard_arguments(args: argparse.Namespace) -> str:
         return "--probe-sim never touches a REAL account and refuses --realmoney"
     if args.no_rth_check and args.realmoney:
         return "--no-rth-check is refused in REAL mode: session gates protect a real book"
+    if getattr(args, "resolve_order", None) and not getattr(args, "resolve_state", None):
+        return "--resolve-order requires --resolve-state CANCELLED or FILLED"
     return ""
 
 
@@ -308,24 +332,39 @@ def _snapshot_provider(context: dict):
 
 
 def _build_refresh_provider(context: dict):
-    """Build a lazy read-only WheelRunner refresher aligned with ``context``."""
+    """Build a single-instance lazy WheelRunner refresher aligned with ``context``."""
+    state: dict = {"app": None}
 
     def refresh() -> None:
         from api import get_service
         from app import create_application
 
-        os.environ["MOOMOO_OPEND_HOST"] = str(context["host"])
-        os.environ["MOOMOO_OPEND_PORT"] = str(context["port"])
-        os.environ["MOOMOO_PORTFOLIO_ENV"] = str(context["env"])
-        os.environ["MOOMOO_SECURITY_FIRM"] = str(context["security_firm"])
-        if context.get("account_id"):
-            os.environ["MOOMOO_ACCOUNT_ID"] = str(context["account_id"])
-        flask_app = create_application()
-        flask_app.config["connection_config"]["db_path"] = context["db_path"]
+        flask_app = state["app"]
+        if flask_app is None:
+            os.environ["MOOMOO_OPEND_HOST"] = str(context["host"])
+            os.environ["MOOMOO_OPEND_PORT"] = str(context["port"])
+            os.environ["MOOMOO_PORTFOLIO_ENV"] = str(context["env"])
+            os.environ["MOOMOO_SECURITY_FIRM"] = str(context["security_firm"])
+            if context.get("account_id"):
+                os.environ["MOOMOO_ACCOUNT_ID"] = str(context["account_id"])
+            flask_app = create_application()
+            flask_app.config["connection_config"]["db_path"] = context["db_path"]
+            state["app"] = flask_app
         with flask_app.app_context():
             runner = get_service("wheel_runner")
             runner.refresh()
 
+    def close() -> None:
+        flask_app = state.get("app")
+        state["app"] = None
+        if flask_app is None:
+            return
+        database = flask_app.config.get("database")
+        close_db = getattr(database, "close", None)
+        if callable(close_db):
+            close_db()
+
+    refresh._close = close  # type: ignore[attr-defined]
     return refresh
 
 
@@ -360,6 +399,16 @@ def _print(payload: object) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True, default=str))
 
 
+def _redact_account(payload: dict) -> dict:
+    """Replace raw ``account_id`` with its opaque hash before printing to stdout."""
+    from core.wheel_runner import opaque_account_id
+
+    redacted = dict(payload)
+    if "account_id" in redacted:
+        redacted["account_id"] = opaque_account_id(str(redacted.get("account_id") or ""))
+    return redacted
+
+
 def _cmd_status(args: argparse.Namespace, context: dict) -> int:
     from core.wheel_runner import opaque_account_id
 
@@ -373,12 +422,14 @@ def _cmd_status(args: argparse.Namespace, context: dict) -> int:
         {
             "env": env,
             "account": opaque_account_id(account),
+            "ledger_path": context["ledger_path"],
             "control_state": ledger.get_control_state(env, account),
             "daily_stats": ledger.daily_stats(env, account, trading_day),
-            "approvals": ledger.list_approvals(env, account),
-            "active_orders": [record.to_dict() for record in ledger.list_active_orders(env, account)],
+            "approvals": [_redact_account(row) for row in ledger.list_approvals(env, account)],
+            "active_orders": [_redact_account(record.to_dict()) for record in ledger.list_active_orders(env, account)],
             "recent_orders": [
-                record.to_dict() for record in ledger.list_recent_orders(env, account, limit=STATUS_RECENT_LIMIT)
+                _redact_account(record.to_dict())
+                for record in ledger.list_recent_orders(env, account, limit=STATUS_RECENT_LIMIT)
             ],
         }
     )
@@ -386,20 +437,61 @@ def _cmd_status(args: argparse.Namespace, context: dict) -> int:
 
 
 def _cmd_kill(args: argparse.Namespace, context: dict) -> int:
+    from core.wheel_runner import opaque_account_id
+
     scope = _account_scope(context)
     if scope is None:
         return 2
     env, account = scope
-    _print({"control_state": _ledger(context).trip_kill_switch(env, account, str(args.kill))})
+    ledger = _ledger(context)
+    reason = str(args.kill)
+    # Fail closed: an emergency --kill always halts both SIMULATE and REAL for this account.
+    states = {realm: ledger.trip_kill_switch(realm, account, reason) for realm in (ENV_SIMULATE, ENV_REAL)}
+    _print(
+        {
+            "env": env,
+            "account": opaque_account_id(account),
+            "control_state": states[env],
+            "control_states": states,
+        }
+    )
     return 0
 
 
 def _cmd_unkill(args: argparse.Namespace, context: dict) -> int:
+    from core.wheel_runner import opaque_account_id
+
     scope = _account_scope(context)
     if scope is None:
         return 2
     env, account = scope
-    _print({"control_state": _ledger(context).clear_kill_switch(env, account)})
+    _print(
+        {
+            "env": env,
+            "account": opaque_account_id(account),
+            "control_state": _ledger(context).clear_kill_switch(env, account),
+        }
+    )
+    return 0
+
+
+def _cmd_resolve_order(args: argparse.Namespace, context: dict) -> int:
+    intent_key = str(args.resolve_order).strip()
+    target_state = str(args.resolve_state).strip().upper()
+    ledger = _ledger(context)
+    existing = ledger.get_order(intent_key)
+    if existing is None:
+        return _fail(f"order not found in ledger: {intent_key}")
+    if existing.state != "UNKNOWN":
+        return _fail(f"order {intent_key} is {existing.state}; only UNKNOWN orders may be resolved manually")
+    updated = ledger.transition(
+        intent_key,
+        target_state,
+        filled_qty=args.filled_qty,
+        avg_fill_price=args.avg_fill_price,
+        error="operator resolved after broker check",
+    )
+    _print({"order": _redact_account(updated.to_dict())})
     return 0
 
 
@@ -497,6 +589,7 @@ def _cmd_run(args: argparse.Namespace, context: dict) -> int:
         context["account_id"] = str(broker.account_id)
     conn = None
     snapshot_provider = None
+    refresh_provider = None
     try:
         conn = _connection(context)
         fetch_quote, fetch_positions = build_quote_and_position_fetchers(conn)
@@ -521,7 +614,7 @@ def _cmd_run(args: argparse.Namespace, context: dict) -> int:
         )
         if args.once:
             report = daemon.run_cycle()
-            _print(report.to_dict())
+            _print(_redact_account(report.to_dict()))
             return 0 if report.status != "error" else 1
         stop_event = threading.Event()
         previous = _install_stop_handlers(stop_event)
@@ -529,9 +622,12 @@ def _cmd_run(args: argparse.Namespace, context: dict) -> int:
             reports = daemon.run_loop(max_cycles=args.max_cycles, stop_event=stop_event)
         finally:
             _restore_handlers(previous)
-        _print([report.to_dict() for report in reports])
+        _print([_redact_account(report.to_dict()) for report in reports])
         return 1 if any(report.status == "error" for report in reports) else 0
     finally:
+        close_refresher = getattr(refresh_provider, "_close", None)
+        if callable(close_refresher):
+            close_refresher()
         close_conn = getattr(conn, "close", None)
         if callable(close_conn):
             close_conn()
@@ -548,6 +644,7 @@ COMMANDS = {
     "unkill": _cmd_unkill,
     "approve": _cmd_approve,
     "revoke": _cmd_revoke,
+    "resolve_order": _cmd_resolve_order,
     "probe_sim": _cmd_probe,
     "cancel_all": _cmd_cancel_all,
     "once": _cmd_run,
