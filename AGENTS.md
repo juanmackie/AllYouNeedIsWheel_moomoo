@@ -51,6 +51,7 @@ AllYouNeedIsWheel is a wheel desk: it publishes ordered next actions for broker 
 - Python tests: `uv run python scripts/ci_pytest.py tests/ -q` (or `pytest tests/` directly).
 - Frontend unit tests: `npm test` (vitest run).
 - E2E smoke: `npm run test:e2e` (Playwright; needs the app on 127.0.0.1:8000 and `npx playwright install chromium`; asserts dashboard scaffolds, the read-only signal, and no execution-capable controls).
+- Stack HTTP smoke: `uv run python verification/stack_smoke.py` starts `run_api.py` and `python -m execution.monitor` on loopback with temporary state and a stand-in OpenD listener, then proves the health/trust/auth contract over real HTTP (no SDK, OpenD, or Docker needed). Run it before a TrueNAS trial and after deploying.
 - Run the narrowest relevant pytest/Vitest file first, then broaden when touching shared contracts.
 - Manual UI/OpenD smoke steps are documented in `tests/README.md`; exercise them for dashboard and OpenD-state changes. Unit tests require no live OpenD.
 

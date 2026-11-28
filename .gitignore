@@ -52,9 +52,11 @@ connection_real.json
 # Planning/working notes — never ship
 plans/
 
-# Environment variables
+# Environment variables (broker credentials and tokens live here)
 .env
 .env.local
+.env*
+!.env.example
 
 # Backups and temporary files
 *.bak
@@ -82,6 +84,13 @@ connection_docker.json
 # Python test/lint caches (regenerated)
 .pytest_cache/
 .ruff_cache/
+
+# Verification scratch space (runner temp files, never evidence)
+verification/.scratch/
+
+# A SQLite database is never source: some tools open the literal string
+# `sqlite:///:memory:` as a path and leave this file behind.
+:memory:
 
 # Local secrets dir must contain only its own .gitignore, never credentials
 secrets/*

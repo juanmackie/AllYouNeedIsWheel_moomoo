@@ -173,19 +173,31 @@ class TestMoomooSdkLogDirBootstrap(unittest.TestCase):
     (``[Errno 13] Permission denied ... py_2026_10_29.log``).
     """
 
+    @staticmethod
+    def _env_var():
+        """Environment variable the SDK joins its log path with."""
+        return moomoo_sdk_log._home_env_var()
+
+    @staticmethod
+    def _expected_dir(base):
+        """Path the SDK builds from ``base`` (dot-prefixed outside Windows)."""
+        prefix = "" if moomoo_sdk_log._is_windows() else "."
+        return os.path.join(base, prefix + moomoo_sdk_log.SDK_LOG_PARENT, moomoo_sdk_log.SDK_LOG_LEAF)
+
     def test_writable_sdk_log_dir_is_left_alone(self):
+        env_var = self._env_var()
         with tempfile.TemporaryDirectory() as profile:
-            with patch.dict(os.environ, {"APPDATA": profile}):
+            with patch.dict(os.environ, {env_var: profile}):
                 resolved = moomoo_sdk_log.ensure_sdk_log_dir()
 
-                self.assertEqual(os.environ["APPDATA"], profile, "a writable SDK log dir must not be redirected")
-            expected = Path(profile) / moomoo_sdk_log.SDK_LOG_PARENT / moomoo_sdk_log.SDK_LOG_LEAF
-            self.assertEqual(Path(resolved), expected)
+                self.assertEqual(os.environ[env_var], profile, "a writable SDK log dir must not be redirected")
+            expected = self._expected_dir(profile)
+            self.assertEqual(Path(resolved), Path(expected))
             self.assertTrue(Path(resolved).is_dir())
 
     def test_unwritable_sdk_log_dir_redirects_to_a_fallback(self):
+        env_var = self._env_var()
         with tempfile.TemporaryDirectory() as profile:
-            blocked = Path(profile) / moomoo_sdk_log.SDK_LOG_PARENT / moomoo_sdk_log.SDK_LOG_LEAF
             real_is_writable = moomoo_sdk_log._is_writable
 
             def fake_writable(directory):
@@ -193,13 +205,14 @@ class TestMoomooSdkLogDirBootstrap(unittest.TestCase):
                     return False
                 return real_is_writable(directory)
 
-            with patch.dict(os.environ, {"APPDATA": profile}):
+            with patch.dict(os.environ, {env_var: profile}):
+                blocked = Path(moomoo_sdk_log.sdk_log_dir())
                 with patch.object(moomoo_sdk_log, "_is_writable", side_effect=fake_writable):
                     resolved = moomoo_sdk_log.ensure_sdk_log_dir()
 
                 fallback_base = os.path.join(moomoo_sdk_log.LOGS_DIR, moomoo_sdk_log.FALLBACK_DIR_NAME)
-                self.assertEqual(os.environ["APPDATA"], fallback_base)
-                self.assertEqual(resolved, os.path.join(fallback_base, "com.moomoo.OpenD", "Log"))
+                self.assertEqual(os.environ[env_var], fallback_base)
+                self.assertEqual(resolved, self._expected_dir(fallback_base))
                 self.assertTrue(os.path.isdir(resolved), "the fallback SDK log dir must exist and be writable")
 
     def test_every_module_that_imports_moomoo_prepares_the_log_dir_first(self):
