@@ -28,10 +28,12 @@ reports/
 *.db
 options.db
 trades.db
-# SQLite WAL-mode sidecars (regenerated at runtime, never source-controlled)
+# SQLite WAL-mode sidecars and runtime daemon locks (regenerated at runtime, never source-controlled)
 *.db-wal
 *.db-shm
 *.db-journal
+*.daemon.lock
+execution_ledger.db*
 
 # Node.js
 node_modules/
