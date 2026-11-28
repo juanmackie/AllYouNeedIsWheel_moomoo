@@ -100,6 +100,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--account-id", default=None, help="Broker account id (REAL requires it explicitly)")
     parser.add_argument("--ledger-path", default=None, help="Execution ledger database file")
     parser.add_argument("--lock-path", default=None, help="Single-instance lock file for --loop")
+    parser.add_argument(
+        "--reclaim-stale-lock",
+        action="store_true",
+        help="Reclaim an existing --loop lock file when its recorded PID is confirmed dead",
+    )
+    parser.add_argument("--heartbeat-path", default=None, help="JSON heartbeat file updated every cycle")
+    parser.add_argument(
+        "--heartbeat-sec",
+        type=float,
+        default=safe_float(os.environ.get("EXECUTION_HEARTBEAT_SEC"), 0.0) or 0.0,
+        help="Optional periodic webhook heartbeat interval in seconds (0 disables)",
+    )
     parser.add_argument("--db-path", default=None, help="Options database file holding published runs")
     parser.add_argument(
         "--interval-sec",
@@ -187,6 +199,8 @@ def _context(args: argparse.Namespace) -> dict:
     ledger_path = _resolve_local_path(raw_ledger)
     db_path = _resolve_local_path(args.db_path or str(config.get("db_path") or "options.db"))
     lock_path = _resolve_local_path(args.lock_path) if args.lock_path else f"{ledger_path}.daemon.lock"
+    raw_heartbeat = getattr(args, "heartbeat_path", None) or os.environ.get("EXECUTION_HEARTBEAT_PATH")
+    heartbeat_path = _resolve_local_path(raw_heartbeat) if raw_heartbeat else f"{ledger_path}.heartbeat.json"
     return {
         "env": env,
         "host": args.host or str(config.get("host") or "127.0.0.1"),
@@ -196,6 +210,7 @@ def _context(args: argparse.Namespace) -> dict:
         "db_path": db_path,
         "ledger_path": ledger_path,
         "lock_path": lock_path,
+        "heartbeat_path": heartbeat_path,
     }
 
 
@@ -616,6 +631,9 @@ def _cmd_run(args: argparse.Namespace, context: dict) -> int:
             snapshot_provider=snapshot_provider,
             refresh_provider=refresh_provider,
             lock_path=context["lock_path"],
+            reclaim_stale_lock=bool(getattr(args, "reclaim_stale_lock", False)),
+            heartbeat_path=context.get("heartbeat_path"),
+            heartbeat_interval_sec=float(getattr(args, "heartbeat_sec", 0.0) or 0.0),
             webhook_url=args.webhook_url,
             interval_sec=args.interval_sec,
             now_et_fn=_now_et,

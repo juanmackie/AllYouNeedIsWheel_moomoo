@@ -375,6 +375,7 @@
         "execution/probe.py",
         "execution/engine.py",
         "execution/daemon.py",
+        "execution/monitor.py",
         "run_execution.py"
       ],
       "tests": [
@@ -382,6 +383,7 @@
         "tests/test_execution_broker.py",
         "tests/test_execution_engine.py",
         "tests/test_execution_daemon.py",
+        "tests/test_execution_monitor.py",
         "tests/test_no_execution_surface.py"
       ]
     }

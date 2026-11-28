@@ -216,9 +216,9 @@ Shared HTTP response shapes and source-policy metadata for broker-authoritative 
 
 Isolated opt-in wheel order execution: SQLite order ledger, kill switch, SIMULATE-first Moomoo order adapter, risk-gated engine, bounded US-RTH daemon, and operator CLI.
 
-- **Owned modules:** `execution/__init__.py`, `execution/ledger.py`, `execution/broker.py`, `execution/probe.py`, `execution/engine.py`, `execution/daemon.py`, `run_execution.py`
+- **Owned modules:** `execution/__init__.py`, `execution/ledger.py`, `execution/broker.py`, `execution/probe.py`, `execution/engine.py`, `execution/daemon.py`, `execution/monitor.py`, `run_execution.py`
 - **Entry points:** `python run_execution.py --once`, `python run_execution.py --loop`, `python -m execution.probe`, `execution.engine.ExecutionEngine`, `execution.daemon.ExecutionDaemon`
-- **Focused tests:** `tests/test_execution_ledger.py`, `tests/test_execution_broker.py`, `tests/test_execution_engine.py`, `tests/test_execution_daemon.py`, `tests/test_no_execution_surface.py`
-- **Verify:** `uv run python scripts/ci_pytest.py tests/test_execution_ledger.py tests/test_execution_broker.py tests/test_execution_engine.py tests/test_execution_daemon.py tests/test_no_execution_surface.py -q`
+- **Focused tests:** `tests/test_execution_ledger.py`, `tests/test_execution_broker.py`, `tests/test_execution_engine.py`, `tests/test_execution_daemon.py`, `tests/test_execution_monitor.py`, `tests/test_no_execution_surface.py`
+- **Verify:** `uv run python scripts/ci_pytest.py tests/test_execution_ledger.py tests/test_execution_broker.py tests/test_execution_engine.py tests/test_execution_daemon.py tests/test_execution_monitor.py tests/test_no_execution_surface.py -q`
 
 <!-- capability-map:end -->

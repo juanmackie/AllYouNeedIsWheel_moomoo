@@ -6,6 +6,7 @@ and invalid Host headers while preserving deliberate local clients (curl, Python
 same-origin browser fetches).
 """
 
+import base64
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -125,6 +126,49 @@ class TestLoopbackTrustBoundaryRoutes(unittest.TestCase):
         # GET (no Origin, loopback host) passes through the guard.
         response = self.client.get("/api/run")
         self.assertEqual(response.status_code, 200)
+
+
+class TestRemoteTrustedHostAndAuthBoundary(unittest.TestCase):
+    """Remote host access fails closed unless WHEEL_AUTH_TOKEN is configured."""
+
+    def test_trusted_hosts_without_auth_token_refuses_app_creation(self):
+        from api import create_app
+
+        with self.assertRaises(ValueError):
+            create_app({"TESTING": True, "WHEEL_TRUSTED_HOSTS": "truenas.local"})
+
+    def test_trusted_hosts_require_auth_except_health(self):
+        from api import create_app
+
+        app = create_app(
+            {
+                "TESTING": True,
+                "WHEEL_TRUSTED_HOSTS": "truenas.local,192.168.1.50:8000",
+                "WHEEL_AUTH_TOKEN": "top-secret-token",
+            }
+        )
+        client = app.test_client()
+
+        # /health allows trusted host probe without credentials
+        health_resp = client.get("/health", headers={"Host": "truenas.local"})
+        self.assertEqual(health_resp.status_code, 200)
+
+        # Untrusted host is still 403
+        bad_host = client.get("/api/run", headers={"Host": "evil.example"})
+        self.assertEqual(bad_host.status_code, 403)
+
+        # Trusted host without credentials gets 401 Basic challenge
+        unauth = client.get("/api/run", headers={"Host": "truenas.local"})
+        self.assertEqual(unauth.status_code, 401)
+        self.assertIn("Basic", unauth.headers.get("WWW-Authenticate", ""))
+
+        # Valid Basic auth succeeds
+        token = base64.b64encode(b"wheel:top-secret-token").decode("ascii")
+        authed = client.get(
+            "/api/run",
+            headers={"Host": "192.168.1.50:8000", "Authorization": f"Basic {token}"},
+        )
+        self.assertEqual(authed.status_code, 200)
 
 
 if __name__ == "__main__":

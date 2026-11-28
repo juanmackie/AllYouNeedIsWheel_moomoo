@@ -51,6 +51,12 @@ class TestWatchlistEnvOverride(unittest.TestCase):
         self.assertEqual(result["chain_rate_limit_window_sec"], 60)
         self.assertEqual(result["chain_min_request_spacing_sec"], 1.5)
 
+    def test_wheel_db_path_env_override(self):
+        config = {"db_path": "options.db"}
+        with patch.dict(os.environ, {"WHEEL_DB_PATH": "/data/options.db"}, clear=False):
+            result = apply_env_overrides(config)
+        self.assertEqual(result["db_path"], "/data/options.db")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,153 @@
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    container_name: ayniwheel-tailscale
+    hostname: ${TS_HOSTNAME:-ayniwheel}
+    restart: unless-stopped
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY:?Set TS_AUTHKEY in .env or TrueNAS env}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_SERVE_CONFIG=/config/serve.json
+      - TS_USERSPACE=false
+    volumes:
+      - ./data/tailscale:/var/lib/tailscale
+      - ./docker/tailscale:/config:ro
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    healthcheck:
+      test: ["CMD", "tailscale", "status", "--peers=false"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  opend:
+    build:
+      context: ./docker/opend
+    container_name: ayniwheel-opend
+    network_mode: "service:tailscale"
+    restart: unless-stopped
+    depends_on:
+      tailscale:
+        condition: service_healthy
+    environment:
+      - MOOMOO_LOGIN=${MOOMOO_LOGIN:?Set MOOMOO_LOGIN in .env or TrueNAS env}
+      - MOOMOO_PASSWORD=${MOOMOO_PASSWORD:?Set MOOMOO_PASSWORD in .env or TrueNAS env}
+      - MOOMOO_LANG=${MOOMOO_LANG:-en}
+      - MOOMOO_LOG_LEVEL=${MOOMOO_LOG_LEVEL:-info}
+      - OPEND_API_IP=127.0.0.1
+      - OPEND_API_PORT=11111
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "11111"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ayniwheel-web
+    network_mode: "service:tailscale"
+    restart: unless-stopped
+    depends_on:
+      opend:
+        condition: service_healthy
+    environment:
+      - PORT=8000
+      - WHEEL_BIND_HOST=127.0.0.1
+      - WHEEL_AUTH_TOKEN=${WHEEL_AUTH_TOKEN:?Set WHEEL_AUTH_TOKEN for Tailscale HTTPS access}
+      - WHEEL_TRUSTED_HOSTS=${WHEEL_TRUSTED_HOSTS:?Set your Tailscale MagicDNS host (e.g. ayniwheel.tailxxxx.ts.net)}
+      - MOOMOO_OPEND_HOST=127.0.0.1
+      - MOOMOO_OPEND_PORT=11111
+      - MOOMOO_PORTFOLIO_ENV=${MOOMOO_PORTFOLIO_ENV:-SIMULATE}
+      - MOOMOO_SECURITY_FIRM=${MOOMOO_SECURITY_FIRM:-FUTUSECURITIES}
+      - MOOMOO_ACCOUNT_ID=${MOOMOO_ACCOUNT_ID:-}
+      - WATCHLIST=${WATCHLIST:-}
+      - WHEEL_DB_PATH=/data/options.db
+      - WHEEL_LOG_DIR=/data/logs
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  exec-daemon:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ayniwheel-exec
+    network_mode: "service:tailscale"
+    restart: unless-stopped
+    depends_on:
+      opend:
+        condition: service_healthy
+    environment:
+      - MOOMOO_OPEND_HOST=127.0.0.1
+      - MOOMOO_OPEND_PORT=11111
+      - MOOMOO_PORTFOLIO_ENV=SIMULATE
+      - MOOMOO_SECURITY_FIRM=${MOOMOO_SECURITY_FIRM:-FUTUSECURITIES}
+      - MOOMOO_SIMULATE_ACCOUNT_ID=${MOOMOO_SIMULATE_ACCOUNT_ID:-}
+      - MOOMOO_ACCOUNT_ID=${MOOMOO_ACCOUNT_ID:-}
+      - EXECUTION_LEDGER_PATH=/data/execution_ledger.db
+      - EXECUTION_HEARTBEAT_PATH=/data/execution_ledger.db.heartbeat.json
+      - EXECUTION_HEARTBEAT_SEC=${EXECUTION_HEARTBEAT_SEC:-3600}
+      - EXECUTION_WEBHOOK_URL=${EXECUTION_WEBHOOK_URL:-}
+      - WHEEL_DB_PATH=/data/options.db
+      - WHEEL_LOG_DIR=/data/logs
+    volumes:
+      - ./data:/data
+    # Safe default: SIMULATE dry-run exits_only. Add --live-submit after probe & soak.
+    command:
+      - python
+      - run_execution.py
+      - --loop
+      - --reclaim-stale-lock
+      - --mode
+      - exits_only
+      - --interval-sec
+      - "300"
+
+  monitor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ayniwheel-monitor
+    network_mode: "service:tailscale"
+    restart: unless-stopped
+    depends_on:
+      opend:
+        condition: service_healthy
+    environment:
+      - MONITOR_BIND_HOST=127.0.0.1
+      - MONITOR_PORT=8001
+      - WHEEL_AUTH_TOKEN=${WHEEL_AUTH_TOKEN:?Set WHEEL_AUTH_TOKEN for Tailscale HTTPS access}
+      - WHEEL_TRUSTED_HOSTS=${WHEEL_TRUSTED_HOSTS:?Set your Tailscale MagicDNS host (e.g. ayniwheel.tailxxxx.ts.net)}
+      - MOOMOO_OPEND_HOST=127.0.0.1
+      - MOOMOO_OPEND_PORT=11111
+      - MOOMOO_SIMULATE_ACCOUNT_ID=${MOOMOO_SIMULATE_ACCOUNT_ID:-}
+      - MOOMOO_ACCOUNT_ID=${MOOMOO_ACCOUNT_ID:-}
+      - EXECUTION_LEDGER_PATH=/data/execution_ledger.db
+      - EXECUTION_HEARTBEAT_PATH=/data/execution_ledger.db.heartbeat.json
+      - WHEEL_LOG_DIR=/data/logs
+    volumes:
+      - ./data:/data
+    command:
+      - python
+      - -m
+      - execution.monitor
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s

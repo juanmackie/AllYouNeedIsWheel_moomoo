@@ -48,6 +48,7 @@ def apply_env_overrides(config):
         "portfolio_env": "MOOMOO_PORTFOLIO_ENV",
         "security_firm": "MOOMOO_SECURITY_FIRM",
         "account_id": "MOOMOO_ACCOUNT_ID",
+        "db_path": "WHEEL_DB_PATH",
         "chain_rate_limit_max_requests": "MOOMOO_CHAIN_RATE_LIMIT_MAX_REQUESTS",
         "chain_rate_limit_window_sec": "MOOMOO_CHAIN_RATE_LIMIT_WINDOW_SEC",
         "chain_min_request_spacing_sec": "MOOMOO_CHAIN_MIN_REQUEST_SPACING_SEC",

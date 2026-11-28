@@ -84,12 +84,19 @@ def main():
 
         # Get port from environment variable or use default (changed from 5000 to 8000)
         port = _parse_positive_int("PORT", os.environ.get("PORT", "8000"), maximum=65535)
+        bind_host = str(os.environ.get("WHEEL_BIND_HOST") or "127.0.0.1").strip() or "127.0.0.1"
+        is_loopback_bind = bind_host in {"127.0.0.1", "localhost", "::1"}
+        auth_token = str(os.environ.get("WHEEL_AUTH_TOKEN") or "").strip()
+        if not is_loopback_bind and not auth_token:
+            logger.error("Refusing non-loopback WHEEL_BIND_HOST=%s without WHEEL_AUTH_TOKEN.", bind_host)
+            sys.exit(1)
 
         # Check if port is available
         import socket
 
+        probe_host = "127.0.0.1" if bind_host == "0.0.0.0" else bind_host
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        result = sock.connect_ex(("127.0.0.1", port))
+        result = sock.connect_ex((probe_host, port))
         sock.close()
 
         if result == 0:
@@ -97,29 +104,24 @@ def main():
             logger.info(f"Try: PORT={port + 1} python3 run_api.py")
             sys.exit(1)
 
-        # Detect operating system
-        is_windows = platform.system() == "Windows"
+        # Serve with Waitress when available (Windows and Linux containers); fall back to Flask dev server.
+        try:
+            from waitress import serve
 
-        if is_windows:
-            # Windows: single waitress process, loopback only
-            logger.info(f"Starting Auto-Trader API server on port {port} with waitress (Windows)")
-            try:
-                from waitress import serve
+            from app import ensure_app
 
-                from app import ensure_app
-
-                application = ensure_app()
-                serve(application, host="127.0.0.1", port=port, threads=6)
-            except ImportError:
+            logger.info(f"Starting Auto-Trader API server on {bind_host}:{port} with waitress ({platform.system()})")
+            application = ensure_app()
+            serve(application, host=bind_host, port=port, threads=6)
+        except ImportError:
+            if platform.system() == "Windows":
                 logger.error("Waitress is not installed. Please install it with: pip install waitress")
                 sys.exit(1)
-        else:
-            # Non-Windows fallback: single Flask process, loopback only
-            logger.info(f"Starting Auto-Trader API server on port {port} (Flask, loopback)")
+            logger.info(f"Starting Auto-Trader API server on {bind_host}:{port} (Flask)")
             from app import ensure_app
 
             application = ensure_app()
-            application.run(host="127.0.0.1", port=port)
+            application.run(host=bind_host, port=port)
 
     except Exception as e:
         logger.error(f"Error starting API server: {str(e)}")

@@ -12,6 +12,8 @@ Import hierarchy (to avoid circular imports):
 Services are lazily initialized after app creation to prevent circular import issues.
 """
 
+import base64
+import hmac
 import os
 import secrets
 import sqlite3
@@ -111,6 +113,99 @@ def _trust_boundary_denied(reason: str):
         "reason": reason,
     }
     return (jsonify(payload), 403)
+
+
+def parse_trusted_hosts(raw_hosts) -> frozenset[str]:
+    """Parse comma-separated trusted hosts/authorities; wildcard '*' is rejected."""
+    if not raw_hosts:
+        return frozenset()
+    if isinstance(raw_hosts, (list, tuple, set, frozenset)):
+        items = raw_hosts
+    else:
+        items = str(raw_hosts).split(",")
+    cleaned = set()
+    for item in items:
+        entry = str(item or "").strip().lower()
+        if not entry or entry == "*":
+            continue
+        cleaned.add(entry)
+    return frozenset(cleaned)
+
+
+def _netloc_allowed(netloc: str, trusted_hosts: frozenset[str]) -> bool:
+    if _loopback_netloc(netloc):
+        return True
+    if not trusted_hosts:
+        return False
+    normalized = (netloc or "").strip().lower()
+    if not normalized:
+        return False
+    if normalized in trusted_hosts:
+        return True
+    bare = normalized.split("]", 1)[0].lstrip("[") if normalized.startswith("[") else normalized.rsplit(":", 1)[0]
+    return bare in trusted_hosts
+
+
+def _origin_allowed(origin_header: str, trusted_hosts: frozenset[str]) -> bool:
+    if is_loopback_origin(origin_header):
+        return True
+    if not trusted_hosts:
+        return False
+    origin = (origin_header or "").strip()
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or parts.username or parts.password:
+        return False
+    return _netloc_allowed(parts.netloc, trusted_hosts)
+
+
+def _extract_request_secret(req) -> str:
+    header = (req.headers.get("Authorization") or "").strip()
+    if not header:
+        return ""
+    scheme, _, token = header.partition(" ")
+    scheme_lower = scheme.lower()
+    if scheme_lower == "bearer":
+        return token.strip()
+    if scheme_lower == "basic":
+        try:
+            decoded = base64.b64decode(token.strip(), validate=True).decode("utf-8")
+        except Exception:
+            return ""
+        if ":" in decoded:
+            return decoded.split(":", 1)[1]
+    return ""
+
+
+def _unauthorized_response():
+    response = jsonify(
+        {
+            "success": False,
+            "error": "Authentication required.",
+            "error_code": "auth_required",
+        }
+    )
+    response.status_code = 401
+    response.headers["WWW-Authenticate"] = 'Basic realm="AYNIWHEEL", charset="UTF-8"'
+    return response
+
+
+def _enforce_request_security(req, *, trusted_hosts: frozenset[str], auth_token: str):
+    if not _netloc_allowed(req.host, trusted_hosts):
+        return _trust_boundary_denied("invalid_host")
+    if req.path == "/health" and req.method in ("GET", "HEAD"):
+        return None
+    if req.method in _STATE_CHANGING_METHODS:
+        origin = req.headers.get("Origin")
+        if origin and not _origin_allowed(origin, trusted_hosts):
+            return _trust_boundary_denied("disallowed_origin")
+    if auth_token:
+        supplied = _extract_request_secret(req)
+        if not supplied or not hmac.compare_digest(supplied, auth_token):
+            return _unauthorized_response()
+    return None
 
 
 def _resolve_secret_key(config=None):
@@ -260,20 +355,18 @@ def create_app(config=None):
 
     logger.info("Registered API blueprints")
 
+    trusted_hosts = parse_trusted_hosts(
+        app.config.get("WHEEL_TRUSTED_HOSTS") or os.environ.get("WHEEL_TRUSTED_HOSTS") or ""
+    )
+    auth_token = str(app.config.get("WHEEL_AUTH_TOKEN") or os.environ.get("WHEEL_AUTH_TOKEN") or "").strip()
+    if trusted_hosts and not auth_token:
+        raise ValueError("WHEEL_TRUSTED_HOSTS requires WHEEL_AUTH_TOKEN to be configured")
+
     @app.before_request
     def enforce_loopback_trust_boundary():
-        # S01: reject invalid Host headers and cross-origin state-changing requests.
-        # Healthy loopback requests (browser same-origin fetches, curl, Python clients)
-        # carry a loopback Host; cross-origin browser requests carry a non-loopback
-        # Origin on state-changing methods. Requests with no Origin header (non-browser
-        # local clients) are preserved.
-        if not is_loopback_host(request.host):
-            return _trust_boundary_denied("invalid_host")
-        if request.method in _STATE_CHANGING_METHODS:
-            origin = request.headers.get("Origin")
-            if origin and not is_loopback_origin(origin):
-                return _trust_boundary_denied("disallowed_origin")
-        return None
+        # S01: reject invalid Host headers, cross-origin state-changing requests,
+        # and unauthenticated requests when remote access auth is enabled.
+        return _enforce_request_security(request, trusted_hosts=trusted_hosts, auth_token=auth_token)
 
     @app.before_request
     def log_request_start():

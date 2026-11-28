@@ -1028,3 +1028,50 @@ def test_webhook_no_redirect_handler_refuses_3xx():
     req = urllib.request.Request("https://hooks.example.test/wheel", method="POST")
     with pytest.raises(urllib.error.HTTPError):
         handler.redirect_request(req, None, 302, "Found", {}, "http://169.254.169.254/latest")
+
+
+def test_instance_lock_reclaims_stale_pid_when_enabled(tmp_path):
+    import os
+
+    lock_path = tmp_path / "daemon.lock"
+    lock_path.write_text("99999999\n", encoding="utf-8")
+
+    # Default remains strict
+    with pytest.raises(RuntimeError):
+        InstanceLock(lock_path).acquire()
+
+    # Reclaim succeeds when recorded PID is dead
+    lock = InstanceLock(lock_path, reclaim_stale=True).acquire()
+    try:
+        assert lock_path.read_text(encoding="utf-8").strip() == str(os.getpid())
+    finally:
+        lock.release()
+    assert not lock_path.exists()
+
+
+def test_daemon_writes_heartbeat_and_periodic_webhook(tmp_path, ledger):
+    broker = FakeExecutionBroker(env=ENV, account_id=ACCOUNT, dry_run=True)
+    engine = ExecutionEngine(broker=broker, ledger=ledger)
+    hb_path = tmp_path / "daemon.heartbeat.json"
+    sent = []
+    tick = {"t": 100.0}
+    sunday_et = datetime(2026, 10, 25, 11, 0, tzinfo=MARKET_TIMEZONE)
+    daemon = ExecutionDaemon(
+        engine=engine,
+        snapshot_provider=lambda: fresh_snapshot(),
+        heartbeat_path=hb_path,
+        heartbeat_interval_sec=60.0,
+        webhook_url="https://hooks.example.test/wheel",
+        now_et_fn=lambda: sunday_et,
+        notify_fn=lambda url, payload: sent.append(payload) or True,
+        sleep_fn=lambda _s: tick.__setitem__("t", tick["t"] + 60.0),
+        clock_fn=lambda: tick["t"],
+    )
+    reports = daemon.run_loop(max_cycles=2)
+    assert len(reports) == 2
+    assert len(sent) == 2
+    hb = json.loads(hb_path.read_text(encoding="utf-8"))
+    assert hb["running"] is False
+    assert hb["cycle_count"] == 2
+    assert hb["status"] == "skipped"
+    assert ACCOUNT not in json.dumps(hb)

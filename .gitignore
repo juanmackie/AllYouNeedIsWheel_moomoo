@@ -33,7 +33,9 @@ trades.db
 *.db-shm
 *.db-journal
 *.daemon.lock
+*.heartbeat.json
 execution_ledger.db*
+data/
 
 # Node.js
 node_modules/
@@ -74,12 +76,8 @@ moomoo-API-Doc-en-Python.md
 # Stale design artifacts (superseded by the live dashboard)
 _design/
 
-# Docker packaging removed; app is Windows/loopback single-process only
-Dockerfile
-docker-compose.yml
+# Local connection override for containers
 connection_docker.json
-.dockerignore
-docker/
 
 # Python test/lint caches (regenerated)
 .pytest_cache/

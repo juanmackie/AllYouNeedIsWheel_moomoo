@@ -48,29 +48,89 @@ SESSION_CLOSE_ET_MIN = 16 * 60
 # --------------------------------------------------------------------------- #
 # Single-instance lock
 # --------------------------------------------------------------------------- #
+def _read_lock_pid(path: Path) -> int | None:
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    try:
+        pid = int(raw.splitlines()[0].strip())
+    except ValueError:
+        return None
+    return pid if pid > 0 else None
+
+
+def _pid_is_alive(pid: int) -> bool:
+    """Return True when ``pid`` appears to belong to a live OS process."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))
+        if not handle:
+            # Access denied (error 5) means a live process we cannot inspect; missing PID is 87.
+            return ctypes.GetLastError() == 5
+        try:
+            exit_code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return int(exit_code.value) == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 class InstanceLock:
     """Cross-platform single-instance lock file for one execution daemon.
 
     The lock is created with an atomic exclusive create, so two processes can
     never both believe they own the desk. A crash leaves the file behind: the
     message names the path so an operator can check the recorded PID and delete
-    it deliberately.
+    it deliberately, or pass ``reclaim_stale=True`` for container restarts.
     """
 
-    def __init__(self, lock_path: str | Path) -> None:
+    def __init__(self, lock_path: str | Path, *, reclaim_stale: bool = False) -> None:
         self.path = Path(lock_path)
+        self.reclaim_stale = bool(reclaim_stale)
         self.pid: int | None = None
+
+    def _open_exclusive(self) -> int:
+        return os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
 
     def acquire(self) -> InstanceLock:
         """Create the lock file, or raise ``RuntimeError`` when it exists."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            handle = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            handle = self._open_exclusive()
         except FileExistsError:
-            raise RuntimeError(
-                f"execution daemon lock {self.path} already exists: another instance is running, "
-                "or delete the stale lock file after confirming no instance is alive"
-            ) from None
+            stale_pid = _read_lock_pid(self.path)
+            if self.reclaim_stale and stale_pid is not None and not _pid_is_alive(stale_pid):
+                logger.warning("Reclaiming stale execution daemon lock %s (dead pid=%s)", self.path, stale_pid)
+                self.path.unlink(missing_ok=True)
+                try:
+                    handle = self._open_exclusive()
+                except FileExistsError:
+                    raise RuntimeError(
+                        f"execution daemon lock {self.path} already exists: another instance is running, "
+                        "or delete the stale lock file after confirming no instance is alive"
+                    ) from None
+            else:
+                raise RuntimeError(
+                    f"execution daemon lock {self.path} already exists: another instance is running, "
+                    "or delete the stale lock file after confirming no instance is alive"
+                ) from None
         try:
             os.write(handle, f"{os.getpid()}\n".encode("utf-8"))
         except OSError:
@@ -280,21 +340,31 @@ class ExecutionDaemon:
         snapshot_provider,
         refresh_provider=None,
         lock_path: str | Path | None = None,
+        reclaim_stale_lock: bool = False,
+        heartbeat_path: str | Path | None = None,
+        heartbeat_interval_sec: float = 0.0,
         webhook_url: str = "",
         interval_sec: float = DEFAULT_INTERVAL_SEC,
         now_et_fn=market_now,
         sleep_fn=None,
         notify_fn=None,
+        clock_fn=time.monotonic,
     ) -> None:
         self.engine = engine
         self.snapshot_provider = snapshot_provider
         self.refresh_provider = refresh_provider
         self.lock_path = lock_path
+        self.reclaim_stale_lock = bool(reclaim_stale_lock)
+        self.heartbeat_path = Path(heartbeat_path) if heartbeat_path is not None else None
+        self.heartbeat_interval_sec = max(0.0, float(heartbeat_interval_sec or 0.0))
         self.webhook_url = str(webhook_url or "").strip()
         self.interval_sec = _interval(interval_sec)
         self.now_et_fn = now_et_fn or market_now
         self._sleep_fn = sleep_fn
         self._notify_fn = notify_fn
+        self._clock_fn = clock_fn or time.monotonic
+        self._last_heartbeat_notify: float | None = None
+        self._started_at_utc = datetime.now(timezone.utc).isoformat()
         if self.webhook_url and not webhook_target_allowed(self.webhook_url):
             logger.warning(
                 "Execution webhook %s is not https or loopback http; notifications will be skipped",
@@ -309,14 +379,20 @@ class ExecutionDaemon:
         control = self.engine.ledger.get_control_state(self.engine.env, self.engine.account_id)
         if control.get("killed"):
             reason = str(control.get("kill_reason") or "manual stop")
-            return self._report("killed", f"kill switch is tripped: {reason}", killed=True)
+            report = self._report("killed", f"kill switch is tripped: {reason}", killed=True)
+            self._write_heartbeat(report, running=True)
+            return report
         if self.engine.limits.require_rth and not in_regular_session(now_et):
-            return self._report("skipped", "outside US regular trading hours")
+            report = self._report("skipped", "outside US regular trading hours")
+            self._notify(report)
+            self._write_heartbeat(report, running=True)
+            return report
         try:
             snapshot = self._snapshot(now_et)
         except Exception as exc:
             report = self._report("error", f"snapshot refresh failed: {exc}", errors=1)
             self._notify(report)
+            self._write_heartbeat(report, running=True)
             return report
         try:
             report = self.engine.run_once(snapshot, now_et=now_et, now_utc=now_utc)
@@ -334,6 +410,7 @@ class ExecutionDaemon:
                 errors=1,
             )
         self._notify(report)
+        self._write_heartbeat(report, running=True)
         return report
 
     def _snapshot(self, now_et: datetime) -> dict | None:
@@ -355,20 +432,65 @@ class ExecutionDaemon:
         )
 
     def _notify(self, report: CycleReport) -> bool:
-        """Notify only on submissions, errors, or a tripped kill switch."""
+        """Notify on submissions, errors, kill switch, or periodic heartbeat."""
         if not self.webhook_url:
             return False
-        if not (report.submitted or report.errors or report.killed):
+        urgent = bool(report.submitted or report.errors or report.killed)
+        periodic = False
+        if not urgent and self.heartbeat_interval_sec > 0:
+            now_mono = self._clock_fn()
+            if (
+                self._last_heartbeat_notify is None
+                or (now_mono - self._last_heartbeat_notify) >= self.heartbeat_interval_sec
+            ):
+                periodic = True
+        if not (urgent or periodic):
             return False
         from core.wheel_runner import opaque_account_id
 
         payload = format_cycle_notification(report, opaque_account=opaque_account_id(self.engine.account_id))
         sender = self._notify_fn or notify_webhook
         try:
-            return bool(sender(self.webhook_url, payload))
+            delivered = bool(sender(self.webhook_url, payload))
+            if delivered:
+                self._last_heartbeat_notify = self._clock_fn()
+            return delivered
         except Exception as exc:  # pragma: no cover - defensive: a notifier cannot stop the desk
             logger.warning("Execution notification failed: %s", exc)
             return False
+
+    def _write_heartbeat(self, report: CycleReport | None, *, running: bool, cycle_count: int | None = None) -> None:
+        if self.heartbeat_path is None:
+            return
+        from core.wheel_runner import opaque_account_id
+
+        payload = {
+            "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "started_at_utc": self._started_at_utc,
+            "pid": os.getpid(),
+            "env": self.engine.env,
+            "account": opaque_account_id(self.engine.account_id),
+            "interval_sec": self.interval_sec,
+            "running": bool(running),
+            "cycle_count": cycle_count,
+            "status": report.status if report is not None else "starting",
+            "reason": report.reason if report is not None else "",
+            "killed": bool(report.killed) if report is not None else False,
+            "submitted": report.submitted if report is not None else 0,
+            "blocked": report.blocked if report is not None else 0,
+            "skipped": report.skipped if report is not None else 0,
+            "errors": report.errors if report is not None else 0,
+            "reconciled": report.reconciled if report is not None else 0,
+            "run_id": report.run_id if report is not None else "",
+        }
+        tmp_path = self.heartbeat_path.with_name(f".{self.heartbeat_path.name}.{os.getpid()}.tmp")
+        try:
+            self.heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+            os.replace(tmp_path, self.heartbeat_path)
+        except OSError as exc:
+            logger.warning("Failed to write execution heartbeat %s: %s", self.heartbeat_path, exc)
+            tmp_path.unlink(missing_ok=True)
 
     # -- loop ----------------------------------------------------------- #
     def run_loop(
@@ -376,16 +498,20 @@ class ExecutionDaemon:
     ) -> list[CycleReport]:
         """Cycle until killed, ``max_cycles``, or ``stop_event``; own the lock."""
         limit = None if max_cycles is None else max(1, int(max_cycles))
-        lock = InstanceLock(self.lock_path) if self.lock_path is not None else None
+        lock = (
+            InstanceLock(self.lock_path, reclaim_stale=self.reclaim_stale_lock) if self.lock_path is not None else None
+        )
         reports: list[CycleReport] = []
         if lock is not None:
             lock.acquire()
+        self._write_heartbeat(None, running=True, cycle_count=0)
         try:
             while True:
                 if stop_event is not None and stop_event.is_set():
                     break
                 report = self.run_cycle()
                 reports.append(report)
+                self._write_heartbeat(report, running=True, cycle_count=len(reports))
                 logger.info("Execution cycle %s: %s — %s", len(reports), report.status, report.reason)
                 if report.killed:
                     logger.warning("Execution cycle killed; stopping the loop: %s", report.reason)
@@ -394,6 +520,7 @@ class ExecutionDaemon:
                     break
                 self._sleep(stop_event)
         finally:
+            self._write_heartbeat(reports[-1] if reports else None, running=False, cycle_count=len(reports))
             if lock is not None:
                 lock.release()
         return reports
