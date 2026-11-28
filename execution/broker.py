@@ -416,12 +416,37 @@ class MoomooExecutionBroker:
     def supports_combo_orders(self) -> bool:
         return self.enable_combo_orders
 
+    def list_simulate_accounts(self) -> list[dict[str, Any]]:
+        """Query SIMULATE accounts only (never returns REAL accounts)."""
+        context = self._ctx
+        created = False
+        if context is None:
+            context = self._context_factory(self.host, self.port, self.security_firm)
+            created = True
+        try:
+            ret, data = context.get_acc_list()
+            if ret != RET_OK:
+                return []
+            return [
+                {
+                    "acc_id": str(_value(row, "acc_id")).strip(),
+                    "acc_type": str(_value(row, "acc_type")).strip(),
+                    "sim_acc_type": str(_value(row, "sim_acc_type")).strip(),
+                    "trdmarket_auth": _value(row, "trdmarket_auth"),
+                }
+                for row in _frame_records(data)
+                if str(_value(row, "trd_env")).strip().upper() == ENV_SIMULATE
+            ]
+        finally:
+            if created:
+                _close_quietly(context)
+
     def _resolve_account(self, frame: Any) -> str:
         rows = [row for row in _frame_records(frame) if str(_value(row, "trd_env")).strip().upper() == self.env]
         if self.account_id:
             if any(str(_value(row, "acc_id")).strip() == self.account_id for row in rows):
                 return self.account_id
-            raise ValueError(f"configured account_id {self.account_id} not found in the {self.env} account list")
+            raise ValueError(f"configured account_id not found in the {self.env} account list")
         if self.env == ENV_REAL:
             raise ValueError("REAL execution requires an explicit account_id; never selecting the first account")
         if len(rows) != 1:

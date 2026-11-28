@@ -581,6 +581,7 @@ def test_approve_and_revoke_round_trip(tmp_path, capsys):
     )
     assert code == 0
     assert payload["approval"]["action_id"] == "act-1" and payload["approval"]["max_contracts"] == 2
+    assert payload["approval"]["account_id"] != ACCOUNT
 
     _, status, _ = cli(tmp_path, capsys, "--status")
     assert [row["action_id"] for row in status["approvals"]] == ["act-1"]

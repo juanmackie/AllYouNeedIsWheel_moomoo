@@ -175,6 +175,14 @@ def _context(args: argparse.Namespace) -> dict:
 
     config = Config()
     env = ENV_REAL if args.realmoney else ENV_SIMULATE
+    config_env = str(config.get("portfolio_env") or ENV_SIMULATE).strip().upper()
+    default_account = ""
+    if env == ENV_SIMULATE:
+        default_account = str(os.environ.get("MOOMOO_SIMULATE_ACCOUNT_ID") or "").strip()
+        if not default_account and config_env == ENV_SIMULATE:
+            default_account = str(config.get("account_id") or "").strip()
+    elif config_env == ENV_REAL:
+        default_account = str(config.get("account_id") or "").strip()
     raw_ledger = args.ledger_path or os.environ.get("EXECUTION_LEDGER_PATH") or DEFAULT_LEDGER_PATH
     ledger_path = _resolve_local_path(raw_ledger)
     db_path = _resolve_local_path(args.db_path or str(config.get("db_path") or "options.db"))
@@ -184,7 +192,7 @@ def _context(args: argparse.Namespace) -> dict:
         "host": args.host or str(config.get("host") or "127.0.0.1"),
         "port": int(args.port or config.get("port") or 11111),
         "security_firm": str(config.get("security_firm") or "FUTUSECURITIES"),
-        "account_id": str(args.account_id or config.get("account_id") or "").strip(),
+        "account_id": str(args.account_id or default_account).strip(),
         "db_path": db_path,
         "ledger_path": ledger_path,
         "lock_path": lock_path,
@@ -508,7 +516,7 @@ def _cmd_approve(args: argparse.Namespace, context: dict) -> int:
         max_contracts=args.max_contracts,
         note=args.note,
     )
-    _print({"approval": approval})
+    _print({"approval": _redact_account(approval)})
     return 0
 
 

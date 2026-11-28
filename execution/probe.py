@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from typing import Any, Sequence
 
 from core.wheel_runner import opaque_account_id
@@ -194,7 +195,13 @@ def run_simulate_probe(
         )
         _record(checks, "connect", connected, connect_detail)
         if not connected:
-            return _result(checks)
+            report = _result(checks)
+            if "ambiguous" in connect_detail and hasattr(broker, "list_simulate_accounts"):
+                try:
+                    report["simulate_accounts"] = broker.list_simulate_accounts()
+                except Exception:
+                    pass
+            return report
 
         try:
             open_orders = broker.list_open_orders()
@@ -212,16 +219,31 @@ def run_simulate_probe(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from dotenv import load_dotenv
+
+    from config import Config
+
+    load_dotenv()
+    cfg = Config()
     parser = argparse.ArgumentParser(
         description="Probe Moomoo SIMULATE execution capability (never touches a REAL account)."
     )
-    parser.add_argument("--host", default="127.0.0.1", help="OpenD host")
-    parser.add_argument("--port", type=int, default=11111, help="OpenD port")
-    parser.add_argument("--account-id", default="", help="SIMULATE account id to probe")
+    parser.add_argument("--host", default=str(cfg.get("host") or "127.0.0.1"), help="OpenD host")
+    parser.add_argument("--port", type=int, default=int(cfg.get("port") or 11111), help="OpenD port")
+    parser.add_argument(
+        "--security-firm",
+        default=str(cfg.get("security_firm") or "FUTUSECURITIES"),
+        help="Moomoo security firm (e.g. FUTUSECURITIES, FUTUAU)",
+    )
+    parser.add_argument(
+        "--account-id",
+        default=str(os.environ.get("MOOMOO_SIMULATE_ACCOUNT_ID") or ""),
+        help="SIMULATE account id to probe",
+    )
     parser.add_argument(
         "--sample-code",
         default=None,
-        help="US option contract code to probe, e.g. US.SPY260116P00500000",
+        help="US option contract code to probe, e.g. US.SPY261218P00400000",
     )
     parser.add_argument(
         "--submit-test-order",
@@ -233,6 +255,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     result = run_simulate_probe(
         host=args.host,
         port=args.port,
+        security_firm=args.security_firm,
         account_id=args.account_id,
         sample_option_code=args.sample_code,
         submit_test_order=args.submit_test_order,

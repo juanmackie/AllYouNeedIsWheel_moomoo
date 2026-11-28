@@ -319,7 +319,8 @@ def test_simulate_rejects_unknown_configured_account():
     ctx = FakeTradeContext(accounts=[account("1001")])
     broker = make_broker(ctx, account_id="7777")
     assert broker.connect() is False
-    assert "7777" in (broker.last_error or "")
+    assert "not found" in (broker.last_error or "")
+    assert "7777" not in (broker.last_error or "")
 
 
 def test_real_resolves_configured_account_not_first():
@@ -770,3 +771,12 @@ def test_probe_connect_detail_uses_opaque_account_not_raw_account_id():
     result = run_simulate_probe(broker_factory=_probe_broker_factory(ctx))
     assert result["ok"] is True
     assert "987654321" not in result["checks"]["connect"]["detail"]
+
+
+def test_probe_ambiguous_simulate_lists_only_simulate_accounts():
+    ctx = FakeTradeContext(accounts=[account("1001"), account("1002"), account("REAL-999", trd_env="REAL")])
+    result = run_simulate_probe(broker_factory=_probe_broker_factory(ctx))
+    assert result["ok"] is False
+    sim_ids = [row["acc_id"] for row in result.get("simulate_accounts") or []]
+    assert sim_ids == ["1001", "1002"]
+    assert "REAL-999" not in str(result)
