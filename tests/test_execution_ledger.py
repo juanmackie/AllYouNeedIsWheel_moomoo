@@ -349,3 +349,21 @@ def test_records_convert_to_plain_dicts(ledger):
         "created_at",
         "updated_at",
     }
+
+
+def test_ledger_rejects_non_finite_floats_and_normalizes_env(ledger):
+    with pytest.raises(ValueError):
+        reserve(ledger, limit_price=float("nan"))
+    with pytest.raises(ValueError):
+        reserve(ledger, limit_price=float("inf"))
+    with pytest.raises(ValueError):
+        reserve(ledger, notional=float("nan"))
+
+    record, created = reserve(ledger, env="simulate", action_id="case-env")
+    assert created is True
+    assert record.env == "SIMULATE"
+    ledger.transition(record.intent_key, "WORKING", broker_order_id="B-CASE")
+    assert ledger.daily_stats("SIMULATE", ACCOUNT, DAY)["order_count"] == 1
+    assert ledger.daily_stats("simulate", ACCOUNT, DAY)["order_count"] == 1
+    ledger.trip_kill_switch("simulate", ACCOUNT, "test")
+    assert ledger.get_control_state("SIMULATE", ACCOUNT)["killed"] is True

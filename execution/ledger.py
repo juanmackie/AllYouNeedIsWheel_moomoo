@@ -17,6 +17,7 @@ Design rules:
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -151,22 +152,30 @@ def _require_non_negative_int(name: str, value: object) -> int:
     return value
 
 
+def _normalize_env(env: object) -> str:
+    return _require_text("env", env).strip().upper()
+
+
 def _require_positive_float(name: str, value: object) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a positive number")
     try:
         number = float(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{name} must be a positive number") from exc
-    if number <= 0:
+    if not math.isfinite(number) or number <= 0:
         raise ValueError(f"{name} must be a positive number")
     return number
 
 
 def _require_non_negative_float(name: str, value: object) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a non-negative number")
     try:
         number = float(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{name} must be a non-negative number") from exc
-    if number < 0:
+    if not math.isfinite(number) or number < 0:
         raise ValueError(f"{name} must be a non-negative number")
     return number
 
@@ -180,7 +189,7 @@ def make_intent_key(
     leg_role: str = "single",
 ) -> str:
     """Deterministic idempotency key for one leg of one action revision."""
-    return f"{env.upper()}|{account_id}|{run_id}|{action_id}|{revision}|{leg_role}"
+    return f"{_normalize_env(env)}|{account_id}|{run_id}|{action_id}|{revision}|{leg_role}"
 
 
 @dataclass(frozen=True)
@@ -286,7 +295,7 @@ class ExecutionLedger:
         The existing record is never rewritten, so a retry cannot duplicate a
         leg or silently re-arm a settled one.
         """
-        env = _require_text("env", env)
+        env = _normalize_env(env)
         account_id = _require_text("account_id", account_id)
         run_id = _require_text("run_id", run_id)
         action_id = _require_text("action_id", action_id)
@@ -404,6 +413,7 @@ class ExecutionLedger:
         return None if row is None else _row_to_order(row)
 
     def find_by_broker_order_id(self, env: str, account_id: str, broker_order_id: str) -> OrderRecord | None:
+        env = _normalize_env(env)
         with self._connect() as conn:
             row = conn.execute(
                 """
@@ -417,6 +427,7 @@ class ExecutionLedger:
         return None if row is None else _row_to_order(row)
 
     def list_active_orders(self, env: str, account_id: str) -> list[OrderRecord]:
+        env = _normalize_env(env)
         placeholders = ", ".join("?" for _ in ACTIVE_STATES)
         with self._connect() as conn:
             rows = conn.execute(
@@ -430,6 +441,7 @@ class ExecutionLedger:
         return [_row_to_order(row) for row in rows]
 
     def list_recent_orders(self, env: str, account_id: str, limit: int = 50) -> list[OrderRecord]:
+        env = _normalize_env(env)
         limit = _require_positive_int("limit", limit)
         with self._connect() as conn:
             rows = conn.execute(
@@ -449,6 +461,7 @@ class ExecutionLedger:
         Rejected and never-submitted rows are excluded, so a rejected intent
         does not consume the day's budget.
         """
+        env = _normalize_env(env)
         placeholders = ", ".join("?" for _ in UNCOUNTED_STATES)
         with self._connect() as conn:
             row = conn.execute(
@@ -474,7 +487,7 @@ class ExecutionLedger:
         note: str = "",
     ) -> dict:
         """Create or replace the active approval for one action."""
-        env = _require_text("env", env)
+        env = _normalize_env(env)
         account_id = _require_text("account_id", account_id)
         action_id = _require_text("action_id", action_id)
         if revision is not None:
@@ -505,6 +518,7 @@ class ExecutionLedger:
         return _row_to_approval(row)
 
     def revoke_approval(self, env: str, account_id: str, action_id: str) -> bool:
+        env = _normalize_env(env)
         with self._write() as conn:
             cursor = conn.execute(
                 "DELETE FROM execution_approvals WHERE env = ? AND account_id = ? AND action_id = ?",
@@ -517,6 +531,7 @@ class ExecutionLedger:
 
         An approval pinned to another revision is not an approval for this one.
         """
+        env = _normalize_env(env)
         with self._connect() as conn:
             row = conn.execute(
                 """
@@ -533,6 +548,7 @@ class ExecutionLedger:
         return _row_to_approval(row)
 
     def list_approvals(self, env: str, account_id: str) -> list[dict]:
+        env = _normalize_env(env)
         with self._connect() as conn:
             rows = conn.execute(
                 """
@@ -546,6 +562,7 @@ class ExecutionLedger:
 
     # ── kill switch and error streak ─────────────────────────────────
     def get_control_state(self, env: str, account_id: str) -> dict:
+        env = _normalize_env(env)
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM execution_control WHERE env = ? AND account_id = ?",
@@ -554,6 +571,7 @@ class ExecutionLedger:
         return _row_to_control(row)
 
     def trip_kill_switch(self, env: str, account_id: str, reason: str) -> dict:
+        env = _normalize_env(env)
         now = _utc_now()
         with self._write() as conn:
             _ensure_control(conn, env, account_id, now)
@@ -569,6 +587,7 @@ class ExecutionLedger:
 
     def clear_kill_switch(self, env: str, account_id: str) -> dict:
         """Re-arm the desk: drop the kill flag and reset the error streak."""
+        env = _normalize_env(env)
         now = _utc_now()
         with self._write() as conn:
             _ensure_control(conn, env, account_id, now)
@@ -592,6 +611,7 @@ class ExecutionLedger:
         max_consecutive_errors: int = 3,
     ) -> dict:
         """Count one failure and trip the kill switch at the threshold."""
+        env = _normalize_env(env)
         max_consecutive_errors = _require_positive_int("max_consecutive_errors", max_consecutive_errors)
         now = _utc_now()
         with self._write() as conn:
@@ -623,6 +643,7 @@ class ExecutionLedger:
         return self.get_control_state(env, account_id)
 
     def reset_errors(self, env: str, account_id: str) -> dict:
+        env = _normalize_env(env)
         now = _utc_now()
         with self._write() as conn:
             _ensure_control(conn, env, account_id, now)

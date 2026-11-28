@@ -49,7 +49,13 @@ def _order_detail(order: Any) -> str:
     return f"status={order.status} raw_status={order.raw_status} qty={order.qty} filled={order.filled_qty}"
 
 
-def _cancel_test_order(broker: Any, order_id: str | None, checks: dict[str, dict[str, Any]]) -> None:
+def _cancel_test_order(
+    broker: Any,
+    order_id: str | None,
+    checks: dict[str, dict[str, Any]],
+    *,
+    check_name: str = "cancel_order",
+) -> None:
     """Cancel ``order_id``; fall back to cancel-all so no probe order survives."""
     detail = ""
     ok = False
@@ -67,7 +73,7 @@ def _cancel_test_order(broker: Any, order_id: str | None, checks: dict[str, dict
             detail = f"{detail}; fallback cancel_all_orders: {_submit_detail(fallback)}"
         except Exception as exc:
             detail = f"{detail}; fallback cancel_all_orders error: {exc}"
-    _record(checks, "cancel_order", ok, detail)
+    _record(checks, check_name, ok, detail)
 
 
 def _probe_limit_order(broker: Any, sample_option_code: str, checks: dict[str, dict[str, Any]]) -> None:
@@ -102,7 +108,7 @@ def _probe_limit_order(broker: Any, sample_option_code: str, checks: dict[str, d
         _record(checks, "place_limit_order", False, exc)
     finally:
         if placed:
-            _cancel_test_order(broker, order_id, checks)
+            _cancel_test_order(broker, order_id, checks, check_name="cancel_order")
 
 
 def _coerce_legs(raw_legs: Sequence[Any]) -> tuple[ComboLeg, ...]:
@@ -134,7 +140,7 @@ def _probe_combo_order(broker: Any, combo_legs: Sequence[Any], checks: dict[str,
         _record(checks, "combo_order", False, exc)
     finally:
         if placed:
-            _cancel_test_order(broker, order_id, checks)
+            _cancel_test_order(broker, order_id, checks, check_name="cancel_combo_order")
 
 
 def _recommendations(checks: dict[str, dict[str, Any]]) -> list[str]:

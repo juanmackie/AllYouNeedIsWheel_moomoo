@@ -533,6 +533,7 @@ class MoomooExecutionBroker:
             raise ValueError("order_id must be a non-empty string")
         if self.dry_run:
             return _dry_run_result()
+        self._require_context()
         secret = self._unlock_for_submit()
         return self._modify(ModifyOrderOp.CANCEL, requested, 0, 0, STATUS_CANCELLED, "cancel_order", secret)
 
