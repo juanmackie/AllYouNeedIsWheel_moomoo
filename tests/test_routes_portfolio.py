@@ -58,6 +58,18 @@ class TestPortfolioRoutes(unittest.TestCase):
 
     @patch("api.routes.utils.probe_opend_status")
     @patch("api.routes.portfolio.get_portfolio_service")
+    def test_get_portfolio_without_trailing_slash_has_no_redirect(self, mock_get_ps, mock_probe):
+        """The dashboard fetches /api/portfolio; a 308 to http:// breaks HTTPS."""
+        mock_probe.return_value = {"status": "connected"}
+        mock_get_ps.return_value = self._mock_connection_available()
+
+        response = self.client.get("/api/portfolio")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("Location", response.headers)
+
+    @patch("api.routes.utils.probe_opend_status")
+    @patch("api.routes.portfolio.get_portfolio_service")
     def test_get_weekly_income_success(self, mock_get_ps, mock_probe):
         mock_probe.return_value = {"status": "connected"}
         mock_ps = self._mock_connection_available()
