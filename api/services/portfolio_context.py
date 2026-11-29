@@ -125,13 +125,6 @@ class PortfolioContext:
         if self._campaign_service is not None:
             self._campaign_service.set_refresh_evidence(self._campaign_refresh_evidence)
 
-    def set_campaign_capability(self, capability):
-        """Pass through stored, account-scoped G1 evidence from the refresh owner."""
-        if self._campaign_service is not None:
-            self._campaign_service.set_capability(capability)
-        else:
-            self._campaign_capability = dict(capability or {}) if isinstance(capability, dict) else {}
-
     def _get_campaign_service(self):
         if self._campaign_service is not None:
             return self._campaign_service
@@ -142,7 +135,6 @@ class PortfolioContext:
 
         self._campaign_service = CampaignService(database)
         self._campaign_service.set_refresh_evidence(self._campaign_refresh_evidence)
-        self._campaign_service.set_capability(getattr(self, "_campaign_capability", {}))
         return self._campaign_service
 
     def _attach_campaigns(self, context, portfolio_service, stock_positions=None, option_positions=None):

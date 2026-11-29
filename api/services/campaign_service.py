@@ -13,10 +13,6 @@ class CampaignService:
         self._capability = capability or {}
         self._refresh_evidence = {"ok": False, "reason": "fill_pull_not_successful_this_refresh"}
 
-    def set_capability(self, capability):
-        """Supply account-scoped capability evidence read by the runtime owner."""
-        self._capability = dict(capability or {}) if isinstance(capability, dict) else {}
-
     def set_refresh_evidence(self, result):
         """Set the result of this exact refresh's pull, never a prior success."""
         result = dict(result or {}) if isinstance(result, dict) else {}

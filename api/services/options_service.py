@@ -114,14 +114,6 @@ class OptionsService:
         """Get effective watchlist (delegates to watchlist_manager)"""
         return self.watchlist_manager.get_effective_watchlist()
 
-    def _get_screening_profile(self, option_type, dte=None, profile_type=None):
-        """Get screening profile (delegates to watchlist_manager)"""
-        return self.watchlist_manager.get_screening_profile(
-            option_type,
-            dte,
-            profile_type,
-        )
-
     def _get_candidate_expirations(self, conn, ticker, profile, expiration=None):
         """Get candidate expirations (delegates to options_data)"""
         return self.options_data._get_candidate_expirations(conn, ticker, profile, expiration)

@@ -272,7 +272,7 @@ class MoomooConnection:
                     burst_threshold=chain_rate_limit_max_requests,
                     burst_window=chain_rate_limit_window_sec,
                 )
-        self._ticker_cache = TickerCache(price_ttl=120, failed_ttl=300)
+        self._ticker_cache = TickerCache(price_ttl=120)
 
         # Quote caches + single-flight coordination live in dedicated modules.
         self._quote_cache = OptionChainCache(
@@ -474,7 +474,7 @@ class MoomooConnection:
         if self._connection_created_at:
             uptime_seconds = (datetime.now() - self._connection_created_at).total_seconds()
 
-        price_size, failed_size = self._ticker_cache.get_cache_stats()
+        price_size = self._ticker_cache.price_cache_size()
         chain_limiter = MoomooConnection._option_chain_rate_limiter
 
         return {
@@ -492,7 +492,6 @@ class MoomooConnection:
             "security_firm": str(self.security_firm),
             "account_id": self.account_id if self.account_id else "auto",
             "stock_price_cache_size": price_size,
-            "failed_tickers_count": failed_size,
             "rate_limit_stats": self._rate_limiter.get_stats(),
             "rate_limit_config": {
                 "max_requests_per_window": self._rate_limiter.max_requests_per_window,
@@ -516,15 +515,8 @@ class MoomooConnection:
     def _get_cached_stock_price(self, symbol):
         return self._ticker_cache.get_cached_price(symbol)
 
-    def get_cached_stock_price(self, symbol):
-        """Public accessor for cached stock price — does not touch the rate limiter."""
-        return self._get_cached_stock_price(symbol)
-
     def _cache_stock_price(self, symbol, price):
         self._ticker_cache.cache_price(symbol, price)
-
-    def _is_ticker_failed(self, symbol):
-        return self._ticker_cache.is_ticker_failed(symbol)
 
     def get_option_expiration_dates(self, symbol):
         symbol = self._format_symbol(symbol)
@@ -560,10 +552,6 @@ class MoomooConnection:
     def get_stock_price(self, symbol):
         symbol = self._format_symbol(symbol)
         request_key = f"stock_price:{symbol}"
-
-        if self._is_ticker_failed(symbol):
-            logger.debug(f"Skipping API call for {symbol} - quote rights failure cached")
-            return None
 
         cached_price = self._get_cached_stock_price(symbol)
         if cached_price is not None:

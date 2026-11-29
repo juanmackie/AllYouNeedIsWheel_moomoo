@@ -15,6 +15,18 @@ four unused earnings routes, the superseded `capital_recovery` snapshot section
 unreachable `ROTATE` verdict, `estimate_target_gap`, and always-empty
 `growth_mode` config reads.
 
+Deleted (dead-code pass, no callers): the second dependency list
+`requirements.txt` and its CI drift check (`uv.lock` is the only source of truth);
+the duplicate IV purge path (`purge_old_data` / `purge_old_iv_data`; retention
+already prunes `iv_history`); the unused option-chain snapshot reads, sweeps and
+stats on the database facade and repository; and uncalled helpers
+(`build_portfolio_context`, `Config.save_to_file`, `WheelDecision.has_blocker` /
+`has_warnings`, `iv_environment_multiplier`, the never-set `TickerCache`
+failed-ticker half, the campaign-capability setter, `build_research_source_policy`,
+the screening-profile delegation, `_csp_target_strike_estimate`, and
+`get_cached_stock_price`). Architecture baselines were ratcheted to the reduced
+file and function sizes so the deletions cannot silently regrow.
+
 Changed:
 - Open short options now appear once, as Next Actions cards carrying credit versus
   mark, delta, DTE and earnings from the published run, instead of a second table

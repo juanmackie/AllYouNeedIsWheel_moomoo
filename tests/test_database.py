@@ -184,26 +184,6 @@ class TestOptionsDatabase(unittest.TestCase):
         self.assertGreaterEqual(after["created"], max(before["created"], 1))
         self.assertGreaterEqual(after["pool_size"], 1)
 
-    def test_purge_old_iv_data(self):
-        """Test purging old IV data"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-        old_date = (datetime.now() - timedelta(days=50)).strftime("%Y-%m-%d %H:%M:%S")
-        cursor.execute(
-            """
-            INSERT INTO iv_history (ticker, timestamp, implied_volatility, stock_price)
-            VALUES (?, ?, ?, ?)
-        """,
-            ("AAPL", old_date, 0.30, 175.0),
-        )
-        conn.commit()
-        conn.close()
-
-        self.db.purge_old_iv_data(days=45)
-
-        history = self.db.get_iv_history("AAPL")
-        self.assertEqual(len(history), 0)
-
     def test_prune_retained_data_removes_expired_operational_history(self):
         """Retention cleanup removes old rows across operational history tables."""
         # Fixed 2000-01-01 rather than "now - N days": iv_history retention is
@@ -722,7 +702,7 @@ class TestDatabaseConcurrency(unittest.TestCase):
             local_db = None
             try:
                 local_db = OptionsDatabase(self.db_path)
-                local_db.purge_old_iv_data(days=0)
+                local_db.prune_retained_data()
             except Exception as e:
                 with lock:
                     errors.append(str(e))

@@ -46,25 +46,25 @@
     "module_loc": 900,
     "function_loc": 150,
     "module_baseline": {
-      "api/services/iv_earnings_service.py": 1299,
+      "api/services/iv_earnings_service.py": 1293,
       "api/services/outcome_service.py": 1248,
-      "api/services/recommendations.py": 1788,
-      "core/connection_manager.py": 1496,
-      "core/wheel_decision.py": 928
+      "api/services/recommendations.py": 1642,
+      "core/connection_manager.py": 1477,
+      "core/wheel_decision.py": 922
     },
     "function_baseline": {
-      "api/__init__.py::create_app": 165,
+      "api/__init__.py::create_app": 153,
       "api/routes/run.py::evaluate_copy_check": 235,
-      "api/services/iv_earnings_service.py::IVEarningsService.get_earnings_info": 176,
+      "api/services/iv_earnings_service.py::IVEarningsService.get_earnings_info": 175,
       "api/services/iv_earnings_service.py::IVEarningsService.refresh_stale_event_context": 220,
       "api/services/options_data.py::OptionsDataService._build_candidate": 217,
       "api/services/outcome_service.py::_build_record": 152,
-      "api/services/recommendations.py::RecommendationEngine.get_top_recommendations": 855,
-      "core/exit_playbook.py::evaluate_exit": 214,
-      "core/position_scorer.py::score_existing_position": 161,
+      "api/services/recommendations.py::RecommendationEngine.get_top_recommendations": 759,
+      "core/exit_playbook.py::evaluate_exit": 164,
+      "core/position_scorer.py::score_existing_position": 151,
       "core/wheel_campaign.py::build_campaign": 161,
       "core/wheel_decision.py::score_contract": 558,
-      "core/wheel_runner.py::WheelRunner.refresh": 154,
+      "core/wheel_runner.py::WheelRunner.refresh": 152,
       "db/schema.py::create_tables": 270,
       "db/schema.py::migrate_database": 356
     }

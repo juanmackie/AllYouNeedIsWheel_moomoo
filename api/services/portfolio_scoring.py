@@ -9,46 +9,8 @@ from datetime import datetime, timezone
 from math import isfinite
 
 from api.services.recommendation_ranking import is_roll_target_eligible
-from core.logging_config import get_logger
 from core.ticker_utils import canonical_underlying, earnings_underlying_ticker, parse_moomoo_symbol
 from core.utils import is_market_open, market_now, parse_position_qty, safe_float
-
-logger = get_logger("api.services.portfolio_scoring", "api")
-
-
-def build_portfolio_context(option_positions, portfolio_service):
-    try:
-        summary = portfolio_service.get_portfolio_summary()
-        cash_balance = float(summary.get("available_cash", 0) or 0)
-        account_value = float(summary.get("account_value", 0) or 0)
-    except Exception:
-        cash_balance = 0
-        account_value = 0
-
-    positions_map = {}
-    for pos in option_positions:
-        ticker = parse_moomoo_symbol(pos.get("symbol", ""))
-        positions_map[ticker] = pos
-
-    portfolio_context = {
-        "positions": positions_map,
-        "cash_balance": cash_balance,
-        "account_value": account_value,
-        "short_calls": {},
-        "short_puts": {},
-    }
-
-    for pos in option_positions:
-        ticker = parse_moomoo_symbol(pos.get("symbol", ""))
-        pos_qty = parse_position_qty(pos.get("position", 0))
-        opt_type = str(pos.get("option_type", "") or "").upper()
-        if pos_qty < 0:
-            if opt_type == "CALL":
-                portfolio_context["short_calls"][ticker] = abs(pos_qty)
-            elif opt_type == "PUT":
-                portfolio_context["short_puts"][ticker] = abs(pos_qty)
-
-    return portfolio_context, cash_balance, account_value
 
 
 def _normalized_option_type(value):

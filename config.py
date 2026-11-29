@@ -175,21 +175,3 @@ class Config:
             dict: Configuration dictionary
         """
         return self.config.copy()
-
-    def save_to_file(self, config_file):
-        """
-        Save the configuration to a JSON file
-
-        Args:
-            config_file (str): Path to a JSON configuration file
-
-        Returns:
-            bool: True if successful, False otherwise
-        """
-        try:
-            with open(config_file, "w") as f:
-                json.dump(self.config, f, indent=4)
-            return True
-        except Exception as e:
-            logger.error(f"Error saving configuration to {config_file}: {str(e)}")
-            return False

@@ -130,7 +130,6 @@ class TestRecommendationEngine(unittest.TestCase):
             "csp_min_otm_pct": 5,
             "csp_max_otm_pct": 15,
         }
-        self.mock_conn.get_cached_stock_price.return_value = None
         self.mock_conn.get_stock_price.return_value = 100.0
         self.mock_conn.get_option_expiration_dates.return_value = (
             RET_OK,

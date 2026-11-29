@@ -1254,12 +1254,6 @@ class IVEarningsService:
             "status": status,
         }
 
-    def purge_old_data(self):
-        """Purge old IV history data (retention matches the 1-year IV window)."""
-        if self.db:
-            deleted = self.db.purge_old_iv_data(days=400)
-            logger.info(f"Purged {deleted} old IV history records")
-
     def get_cache_stats(self) -> Dict:
         """Get cache statistics for monitoring"""
         return {

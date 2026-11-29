@@ -46,27 +46,6 @@ jobs:
       - name: Test impact report
         run: uv run python scripts/architecture.py impact --base HEAD^1
 
-      - name: Dependency drift check (pyproject vs requirements.txt)
-        run: |
-          @'
-          import re, tomllib
-          from pathlib import Path
-          with open("pyproject.toml", "rb") as fh:
-              py_deps = set(re.split(r"[<>=!~;]", d.strip())[0].lower()
-                            for d in tomllib.load(fh)["project"]["dependencies"])
-          req_deps = set()
-          for line in Path("requirements.txt").read_text().splitlines():
-              line = line.split("#")[0].strip()
-              if not line or line.startswith("-"):
-                  continue
-              req_deps.add(re.split(r"[<>=!~;]", line)[0].strip().lower())
-          missing = py_deps - req_deps
-          extra = req_deps - py_deps
-          assert not missing, f"requirements.txt missing: {sorted(missing)}"
-          assert not extra, f"requirements.txt has extras not in pyproject: {sorted(extra)}"
-          print("dependency drift check: OK", len(py_deps), "deps aligned")
-          '@ | uv run python -
-
       - name: Backend tests (locked env)
         run: uv run python scripts/ci_pytest.py tests/ -q
 

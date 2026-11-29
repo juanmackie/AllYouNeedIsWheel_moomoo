@@ -92,20 +92,3 @@ class IVRepository:
         except Exception as e:
             logger.error(f"Error getting latest IV for {ticker}: {str(e)}")
             return None
-
-    def purge_old_iv_data(self, days=400):
-        try:
-            with pooled_connection(self.db_path) as conn:
-                cursor = conn.cursor()
-
-                cutoff_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
-
-                cursor.execute("DELETE FROM iv_history WHERE timestamp < ?", (cutoff_date,))
-                deleted = cursor.rowcount
-                conn.commit()
-
-                logger.info(f"Purged {deleted} old IV history records")
-                return deleted
-        except Exception as e:
-            logger.error(f"Error purging old IV data: {str(e)}")
-            return 0

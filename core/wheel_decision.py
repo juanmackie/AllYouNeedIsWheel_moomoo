@@ -194,12 +194,6 @@ class WheelDecision:
     def to_dict(self) -> dict:
         return asdict(self)
 
-    def has_blocker(self) -> bool:
-        return bool(self.hard_blockers)
-
-    def has_warnings(self) -> bool:
-        return bool(self.warnings)
-
 
 def _create_failed_decision(
     ticker: str,

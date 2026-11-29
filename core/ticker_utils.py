@@ -16,18 +16,14 @@ _OPTION_CODE_RE = re.compile(r"^(?P<underlying>[A-Z0-9-]+)(?P<expiry>\d{6})(?P<r
 
 class TickerCache:
     """
-    Stock price cache with TTL and failure tracking.
+    Stock price cache with TTL.
     Thread-safe for concurrent access.
     """
 
-    def __init__(self, price_ttl=120, failed_ttl=300):
+    def __init__(self, price_ttl=120):
         self._stock_price_cache = {}
         self._stock_price_cache_lock = threading.Lock()
         self._stock_price_ttl = price_ttl
-
-        self._failed_tickers = {}
-        self._failed_tickers_lock = threading.Lock()
-        self._failed_ticker_ttl = failed_ttl
 
     def get_cached_price(self, symbol):
         with self._stock_price_cache_lock:
@@ -44,27 +40,9 @@ class TickerCache:
             self._stock_price_cache[symbol] = (price, time.time())
             logger.debug(f"Cached stock price for {symbol}: {price}")
 
-    def is_ticker_failed(self, symbol):
-        with self._failed_tickers_lock:
-            if symbol in self._failed_tickers:
-                failure_time = self._failed_tickers[symbol]
-                if time.time() - failure_time < self._failed_ticker_ttl:
-                    logger.debug(f"Skipping {symbol} - failed quote rights (cached)")
-                    return True
-                del self._failed_tickers[symbol]
-        return False
-
-    def mark_ticker_failed(self, symbol):
-        with self._failed_tickers_lock:
-            self._failed_tickers[symbol] = time.time()
-            logger.info(f"Cached quote-rights failure for {symbol} (will skip for {self._failed_ticker_ttl}s)")
-
-    def get_cache_stats(self):
+    def price_cache_size(self):
         with self._stock_price_cache_lock:
-            price_size = len(self._stock_price_cache)
-        with self._failed_tickers_lock:
-            failed_size = len(self._failed_tickers)
-        return price_size, failed_size
+            return len(self._stock_price_cache)
 
 
 def format_symbol(symbol):

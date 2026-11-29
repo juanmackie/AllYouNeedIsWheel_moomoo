@@ -506,9 +506,6 @@ class OptionsDatabase:
     def get_latest_iv(self, ticker):
         return self._iv.get_latest_iv(ticker)
 
-    def purge_old_iv_data(self, days=400):
-        return self._iv.purge_old_iv_data(days=days)
-
     # --- Earnings Calendar ---
 
     def save_earnings_date(
@@ -647,9 +644,6 @@ class OptionsDatabase:
             ticker, expiration, right, stock_price, chain_dict, source=source, as_of=as_of
         )
 
-    def get_option_chain_snapshot(self, ticker, expiration, right):
-        return self._option_chains.get_snapshot(ticker, expiration, right)
-
     def save_contracts(self, symbol, market_date, start, end, contracts):
         return self._option_chains.save_contracts(symbol, market_date, start, end, contracts)
 
@@ -658,15 +652,6 @@ class OptionsDatabase:
 
     def get_latest_option_chain(self, ticker, right, max_age_hours=168):
         return self._option_chains.get_latest_for_ticker(ticker, right, max_age_hours=max_age_hours)
-
-    def get_all_latest_option_chains(self, tickers, right, max_age_hours=168):
-        return self._option_chains.get_all_latest_for_tickers(tickers, right, max_age_hours=max_age_hours)
-
-    def clear_old_option_chain_snapshots(self, days=14):
-        return self._option_chains.clear_old_snapshots(days=days)
-
-    def get_option_chain_snapshot_stats(self):
-        return self._option_chains.get_stats()
 
     def close(self):
         if self._closed or not hasattr(self, "db_path"):

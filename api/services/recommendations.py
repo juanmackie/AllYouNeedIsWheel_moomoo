@@ -265,12 +265,6 @@ class RecommendationEngine:
             "timestamp": datetime.now(),
         }
 
-    def _csp_target_strike_estimate(self, stock_price: float, portfolio_context: dict) -> float:
-        """Estimate the cash requirement for the default CSP target strike."""
-        otm_pct = float(self._preset_profile.get("csp_default_otm_pct", 10) or 10)
-        target_strike = stock_price * (1 - (otm_pct / 100))
-        return max(target_strike, 0.0)
-
     def _find_affordable_csp_strike(
         self, stock_price: float, portfolio_context: dict, strikes: list, require_cash_fit: bool = True
     ) -> list:

@@ -15,7 +15,7 @@
 - CI must remain deterministic without live Moomoo/OpenD connectivity, broker credentials, paid market-data accounts, or local databases.
 - Keep hygiene scans active and redact output.
 - Do not commit or reference real credentials, account identifiers, or private local paths in workflows.
-- Keep workflow checks aligned with `requirements.txt`, `pyproject.toml`, and `package.json` when those contracts change.
+- Keep workflow checks aligned with `pyproject.toml` and `package.json` when those contracts change. `uv.lock` is the Python dependency source of truth; there is no second requirements file to drift against.
 
 ## Work Guidance
 

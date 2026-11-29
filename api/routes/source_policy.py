@@ -41,20 +41,6 @@ def build_account_source_policy(domain):
     }
 
 
-def build_research_source_policy(domain, payload=None, fallback_sources_allowed=None):
-    allowed = list(fallback_sources_allowed or [])
-    used = sorted(detect_external_sources(payload)) if payload is not None else []
-    return {
-        "domain": domain,
-        "mode": "research_with_fallbacks",
-        "source_of_truth": "opend_for_account_state",
-        "external_fallback_allowed": bool(allowed),
-        "external_fallback_sources_allowed": allowed,
-        "external_fallback_sources_used": used,
-        "description": "Fallback market data may assist research, but account state remains broker-authoritative.",
-    }
-
-
 def detect_external_sources(payload):
     sources = set()
 

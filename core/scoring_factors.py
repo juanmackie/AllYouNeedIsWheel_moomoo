@@ -163,17 +163,6 @@ def premium_velocity_per_day(premium_per_contract: float, dte: float) -> float:
     return velocity
 
 
-def iv_environment_multiplier(iv_status: str) -> float:
-    """Return a small quality adjustment for the IV environment label."""
-    return {
-        "extreme_low": 0.86,
-        "low": 0.90,
-        "normal": 1.00,
-        "high": 1.00,
-        "extreme_high": 1.00,
-    }.get(str(iv_status or "normal").lower(), 1.00)
-
-
 def capital_velocity_per_day(premium_per_contract: float, capital_base: float, dte: float) -> float:
     """Return executable premium as a fraction of deployed capital per day.
 
