@@ -90,6 +90,9 @@ def _service_unavailable_response(message, fallback_message):
     return error_response(error_message, status_code=503, **extra)
 
 
+# Mirror the endpoint without a trailing slash so clients behind a TLS proxy
+# do not follow Werkzeug's absolute http:// 308 redirect (mixed content).
+@bp.route("", methods=["GET"])
 @bp.route("/", methods=["GET"])
 def get_portfolio():
     """Get the current portfolio information (broker truth only)."""
