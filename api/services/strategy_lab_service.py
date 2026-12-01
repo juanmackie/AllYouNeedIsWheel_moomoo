@@ -8,7 +8,11 @@ option quotes from bounded 400-code snapshot batches. The scan is explicit
 Coverage is bounded on purpose: at most five symbols per lane, nearest strikes
 only, and one expiry per lane. Symbols outside the bound or without the
 evidence a lane needs are returned with a named skip reason, never dropped
-silently. Nothing here is a copyable wheel ticket.
+silently. A same-day (0-DTE) expiry is tradable pre-open and during the
+session and expired once that session has closed, so post-close scans exclude
+it from the condor and momentum lanes. Nothing here is a copyable wheel
+ticket; the scan is query-only to the broker and shares the existing
+contract-directory cache.
 """
 
 from __future__ import annotations
@@ -60,18 +64,43 @@ def _record(skips, key, ticker, reason):
         bucket.append(reason)
 
 
-def _lane_reason(key, scanned):
+# Skip reasons that measured the symbol and rejected it for the lane. Data
+# gaps (pricing, staleness, 52-week evidence) are not rejections and must
+# never back a claim about the universe.
+_REJECTION_REASONS = frozenset({"not_index", "no_move", "not_stretched"})
+
+
+def _lane_reason(key, scanned, lane_skips, universe_count):
+    """Empty-lane summary for one strategy lane.
+
+    A claim about the universe is allowed only when every watchlist symbol was
+    measured and rejected by that lane's own gate. Blocked scans and data
+    failures get a pointer to the section status or the skipped list, which
+    carry the specifics.
+    """
     if scanned > 0:
         return "No signal met the lane's executable-quote and structure gates; see skipped symbols."
-    return {
-        CONDOR: "No broker-verified index or ETF underlying is in the Moomoo watchlist group.",
-        MOMENTUM: f"No watchlist symbol moved at least {MOMENTUM_MIN_MOVE_PCT:.1f}% in the latest session.",
-        LOTTO: (
-            "No watchlist symbol is stretched "
-            f"(>= {LOTTO_MIN_DRAWDOWN_PCT:.0f}% off its 52-week high or within "
-            f"{LOTTO_MAX_RANGE_POSITION:.0%} of its 52-week low)."
-        ),
-    }[key]
+    measured_all = (
+        universe_count > 0
+        and len(lane_skips) >= universe_count
+        and all(item.get("reason_code") in _REJECTION_REASONS for item in lane_skips)
+    )
+    if measured_all:
+        return {
+            CONDOR: (
+                "No symbol in the group qualifies as a broker-verified index/ETF "
+                "(or classification was unavailable); see skipped symbols."
+            ),
+            MOMENTUM: f"No watchlist symbol moved at least {MOMENTUM_MIN_MOVE_PCT:.1f}% in the latest session.",
+            LOTTO: (
+                "No watchlist symbol is stretched "
+                f"(>= {LOTTO_MIN_DRAWDOWN_PCT:.0f}% off its 52-week high or within "
+                f"{LOTTO_MAX_RANGE_POSITION:.0%} of its 52-week low)."
+            ),
+        }[key]
+    if lane_skips:
+        return "No signal met the lane's gates; see skipped symbols."
+    return "Scan did not run; see the section status."
 
 
 class StrategyLabService:
@@ -107,6 +136,10 @@ class StrategyLabService:
         now_et = self._clock()
         today = now_et.date()
         session_open = bool(self._market_open())
+        # A 0-DTE contract is tradable pre-open and during the session and is
+        # expired once that session has closed, so post-close scans must not
+        # surface same-day expiries (the desk's clock uses the 16:00 ET close).
+        same_day_expired = not session_open and now_et.weekday() < 5 and now_et.hour >= 16
         payload = {
             "success": True,
             "research_only": True,
@@ -144,7 +177,7 @@ class StrategyLabService:
 
         candidates, skips = self._lane_candidates(tickers, facts, types, price_skips)
         directories = self._contract_directories(conn, candidates, today, skips)
-        selections = self._selections(candidates, directories, today, skips)
+        selections = self._selections(candidates, directories, today, skips, same_day_expired)
         quotes = self._quotes(conn, selections, skips)
 
         payload["strategies"] = []
@@ -177,7 +210,7 @@ class StrategyLabService:
             "signals": shown,
             "more_count": max(0, len(ranked) - len(shown)),
             "skipped": skipped,
-            "no_signal_reason": "" if shown else _lane_reason(key, len(candidates)),
+            "no_signal_reason": "" if shown else _lane_reason(key, len(candidates), skipped, len(tickers)),
         }
 
     def _price_facts(self, conn, tickers, session_open):
@@ -330,21 +363,28 @@ class StrategyLabService:
             if any(item[0] == ticker for item in candidates[key]):
                 _record(skips, key, ticker, _skip(ticker, reason_code, reason))
 
-    def _selections(self, candidates, directories, today, skips):
+    def _selections(self, candidates, directories, today, skips, same_day_expired):
         selections = {}
         for key in STRATEGY_ORDER:
             low_dte, high_dte = LANE_WINDOWS[key]
+            if same_day_expired and low_dte == 0:
+                low_dte = 1
             for ticker, fact, _kind in candidates[key]:
                 directory = directories.get(ticker)
                 if not directory:
                     continue  # the named reason is already recorded
                 expiry = select_expiry(directory, today, low_dte, high_dte)
                 if expiry is None:
+                    suffix = (
+                        " (same-day contracts expired with the closed session)"
+                        if low_dte > LANE_WINDOWS[key][0]
+                        else ""
+                    )
                     _record(
                         skips,
                         key,
                         ticker,
-                        _skip(ticker, "no_expiry", f"no expiry in the {low_dte}-{high_dte} DTE window"),
+                        _skip(ticker, "no_expiry", f"no expiry in the {low_dte}-{high_dte} DTE window{suffix}"),
                     )
                     continue
                 contracts = self._select_contracts(key, fact, directory, expiry)

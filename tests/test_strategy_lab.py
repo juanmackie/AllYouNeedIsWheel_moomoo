@@ -137,6 +137,20 @@ class TestCondorLane(unittest.TestCase):
         )
         self.assertEqual(signal["reason_code"], "no_wing")
 
+    def test_crossed_long_wing_is_never_quoted(self):
+        rows = [
+            _row("PUT", 7555, 0.20, 0.05, -0.03),  # crossed: ask < bid
+            _row("PUT", 7570, 1.60, 1.65, -0.20),
+            _row("CALL", 7660, 1.80, 1.86, 0.20),
+            _row("CALL", 7675, 0.09, 0.1125, 0.03),
+        ]
+        signal = evaluate_condor(
+            ticker="SPX", security_type="index", spot=7610.0, dte=1, expiration="2026-06-02", rows=rows
+        )
+
+        self.assertEqual(signal["status"], "skipped")
+        self.assertEqual(signal["reason_code"], "no_wing")
+
 
 class TestMomentumLane(unittest.TestCase):
     def _rows(self):
@@ -193,6 +207,20 @@ class TestMomentumLane(unittest.TestCase):
             ticker="SPY", spot=752.0, prev_close=744.0, dte=0, expiration="2026-06-01", rows=rows
         )
         self.assertEqual(signal["reason_code"], "no_gamma")
+
+    def test_crossed_row_cannot_understate_the_cost(self):
+        rows = [
+            {"right": "CALL", "strike": 755, "bid": 6.0, "ask": 4.0, "delta": 0.34, "gamma": 0.12},  # crossed
+            _row("CALL", 756, 5.0, 5.2, 0.30, gamma=0.11),
+        ]
+
+        signal = evaluate_momentum(
+            ticker="SPY", spot=752.0, prev_close=744.0, dte=0, expiration="2026-06-01", rows=rows
+        )
+
+        self.assertEqual(signal["status"], "signal")
+        self.assertEqual(signal["strike"], 756.0)
+        self.assertEqual(signal["cost_per_contract"], 520.0)
 
 
 class TestLottoLane(unittest.TestCase):
@@ -427,11 +455,11 @@ def _market():
     return contracts, quotes, prices
 
 
-def _service(conn, tickers=("SPY", "NVDA", "AAPL"), market_open=lambda: False):
+def _service(conn, tickers=("SPY", "NVDA", "AAPL"), market_open=lambda: False, clock=None):
     return StrategyLabService(
         lambda: conn,
         FakeWatchlist(tickers),
-        clock=lambda: FIXED_NOW,
+        clock=clock or (lambda: FIXED_NOW),
         market_open=market_open,
     )
 
@@ -536,6 +564,12 @@ class TestStrategyLabService(unittest.TestCase):
         self.assertEqual(payload["universe"]["status"], "missing_group")
         self.assertIn("not found", payload["diagnostics"][0])
         self.assertTrue(all(lane["signals"] == [] for lane in payload["strategies"]))
+        self.assertTrue(
+            all(
+                lane["no_signal_reason"] == "Scan did not run; see the section status."
+                for lane in payload["strategies"]
+            )
+        )
 
     def test_missing_connection_never_invents_signals(self):
         payload = StrategyLabService(
@@ -547,6 +581,13 @@ class TestStrategyLabService(unittest.TestCase):
         self.assertTrue(payload["success"])
         self.assertIn("connection unavailable", payload["diagnostics"][0].lower())
         self.assertTrue(all(lane["signals"] == [] for lane in payload["strategies"]))
+        # The blocked scan must not claim universe facts it never measured.
+        self.assertTrue(
+            all(
+                lane["no_signal_reason"] == "Scan did not run; see the section status."
+                for lane in payload["strategies"]
+            )
+        )
 
     def test_discovery_failure_and_empty_directory_are_named(self):
         contracts, quotes, prices = _market()
@@ -615,6 +656,90 @@ class TestStrategyLabService(unittest.TestCase):
         condor = _service(conn, tickers).scan()["strategies"][0]
         self.assertEqual(len(condor["signals"]), LANE_LIMIT)
         self.assertEqual(condor["more_count"], 1)
+
+
+class TestSameDayExpirySessionAwareness(unittest.TestCase):
+    """A 0-DTE contract is tradable pre-open and during the session and is
+    expired once that session has closed, so a post-close scan must not
+    surface same-day expiries while pre-open and open scans keep them."""
+
+    def _condor_lane(self, hour, market_open):
+        today = FIXED_NOW.date()  # Monday 2026-06-01
+        # During an open session the staleness gate compares against the real
+        # clock, so the quote stamp must be fresh now; closed scans skip it.
+        update_time = datetime.now(ET).strftime("%Y-%m-%d %H:%M:%S") if market_open else "2026-06-01 10:00:00"
+        expiry = today.isoformat()
+        contracts = {
+            "SPX": [
+                _contract("US.SPXP7555", 7555.0, expiry, "PUT"),
+                _contract("US.SPXP7570", 7570.0, expiry, "PUT"),
+                _contract("US.SPXC7660", 7660.0, expiry, "CALL"),
+                _contract("US.SPXC7675", 7675.0, expiry, "CALL"),
+            ]
+        }
+        quotes = {
+            "US.SPXP7555": _quote(0.06, 0.10, -0.03, 0.0),
+            "US.SPXP7570": _quote(1.60, 1.65, -0.20, 0.0),
+            "US.SPXC7660": _quote(1.80, 1.86, 0.20, 0.0),
+            "US.SPXC7675": _quote(0.09, 0.1125, 0.03, 0.0),
+        }
+        conn = FakeConn(
+            today,
+            types={"SPX": "index"},
+            contracts=contracts,
+            quotes=quotes,
+            prices={"SPX": _price(7610.0, 7600.0, 7800.0, 6000.0, update_time=update_time)},
+        )
+        payload = _service(
+            conn,
+            tickers=("SPX",),
+            market_open=lambda: market_open,
+            clock=lambda: datetime(2026, 6, 1, hour, 0, tzinfo=ET),
+        ).scan()
+        return payload["strategies"][0]
+
+    def test_post_close_scan_drops_the_expired_same_day_expiry(self):
+        lane = self._condor_lane(18, market_open=False)
+
+        self.assertEqual(lane["signals"], [])
+        self.assertIn("no_expiry", [item["reason_code"] for item in lane["skipped"]])
+        self.assertIn("expired with the closed session", lane["skipped"][0]["reason"])
+
+    def test_pre_open_scan_keeps_the_same_day_expiry(self):
+        lane = self._condor_lane(4, market_open=False)
+
+        self.assertEqual([signal["dte"] for signal in lane["signals"]], [0])
+
+    def test_open_session_keeps_the_same_day_expiry(self):
+        lane = self._condor_lane(10, market_open=True)
+
+        self.assertEqual([signal["dte"] for signal in lane["signals"]], [0])
+
+
+class TestEmptyLaneReasons(unittest.TestCase):
+    """A claim about the universe requires that the lane measured it."""
+
+    def test_price_failures_do_not_claim_universe_facts(self):
+        conn = FakeConn(FIXED_NOW.date(), prices={})
+
+        payload = _service(conn, ("SPY", "NVDA")).scan()
+
+        for lane in payload["strategies"]:
+            self.assertEqual(lane["no_signal_reason"], "No signal met the lane's gates; see skipped symbols.")
+            self.assertTrue(all(item["reason_code"] == "no_price" for item in lane["skipped"]))
+
+    def test_measured_rejections_keep_the_specific_claim(self):
+        tickers = ["AAA", "BBB", "CCC"]
+        prices = {ticker: _price(100.0, 100.2, 101.0, 90.0) for ticker in tickers}
+        conn = FakeConn(FIXED_NOW.date(), contracts={}, quotes={}, prices=prices)
+
+        payload = _service(conn, tickers).scan()
+        lanes = {lane["key"]: lane for lane in payload["strategies"]}
+
+        self.assertIn("moved at least 1.0%", lanes[MOMENTUM]["no_signal_reason"])
+        self.assertIn("stretched", lanes[LOTTO]["no_signal_reason"])
+        self.assertIn("index/ETF", lanes[CONDOR]["no_signal_reason"])
+        self.assertEqual([item["reason_code"] for item in lanes[MOMENTUM]["skipped"]], ["no_move"] * 3)
 
 
 if __name__ == "__main__":

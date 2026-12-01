@@ -58,7 +58,8 @@ keeps its existing warning rather than delaying the run.
   scan is explicit and bounded to the same Moomoo watchlist group as the wheel scan (five symbols per lane),
   and it deletes the source strategies' intraday order flow, dip-rebound entries,
   news catalysts, and monthly-close timing because the desk has no Moomoo
-  evidence for them.
+  evidence for them. Same-day expiries drop out of the condor and momentum
+  lanes once the US session has closed.
 - The scan universe is the **complete canonical union** of the named Moomoo
   watchlist group + app-managed SQLite symbols (+ legacy config list),
   canonicalized and source-labelled. If the union cannot fit the OpenD quota

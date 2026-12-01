@@ -238,6 +238,7 @@ Startup and refresh responsiveness checks:
    that the section has no copy, ticket, or order control.
 3. Open the skipped-symbol disclosure. Every watchlist symbol without a signal
    must name a reason (for example `not_index`, `no_move`, `not_stretched`, or
-   `stale_price` during a live session).
+   `stale_price` during a live session). After the US close, same-day expiries
+   are excluded and the lane's skip reason says so.
 4. Confirm a wheel refresh does not trigger the strategy scan: no strategy
    contract-directory or option-quote reads appear in the refresh log.

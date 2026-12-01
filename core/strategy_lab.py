@@ -112,6 +112,10 @@ def _rows(rows, right, spot):
         strike = _number(row.get("strike"), minimum=0.0)
         if strike is None or strike <= 0 or strike == spot:
             continue
+        bid = _number(row.get("bid"), minimum=0.0)
+        ask = _number(row.get("ask"), minimum=0.0)
+        if bid is not None and ask is not None and ask < bid:
+            continue  # a crossed market is broker junk; no leg may quote from it
         item = dict(row)
         item["strike"] = strike
         prepared.append(item)

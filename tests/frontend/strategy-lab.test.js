@@ -244,6 +244,25 @@ describe('strategy lab panel', () => {
         expect(lane.textContent).not.toContain('0 / 0');
     });
 
+    it('stamps older quotes with their date', () => {
+        const stale = payload();
+        const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        stale.strategies[2].signals[0].quote_fetched_at_utc = yesterday;
+        renderStrategyLab(stale);
+        const lotto = document.querySelectorAll('#strategy-lab-lanes .strategy-lab__lane')[2];
+        expect(lotto.textContent).toContain(`Moomoo quote ${yesterday.slice(0, 10)} ${yesterday.slice(11, 19)}Z`);
+    });
+
+    it('keeps same-day quote stamps compact', () => {
+        const fresh = payload();
+        const now = new Date().toISOString();
+        fresh.strategies[2].signals[0].quote_fetched_at_utc = now;
+        renderStrategyLab(fresh);
+        const lotto = document.querySelectorAll('#strategy-lab-lanes .strategy-lab__lane')[2];
+        expect(lotto.textContent).toContain(`Moomoo quote ${now.slice(11, 19)}Z`);
+        expect(lotto.textContent).not.toContain(now.slice(0, 10));
+    });
+
     it('surfaces diagnostics without dropping the lanes', () => {
         renderStrategyLab(payload({ diagnostics: ['Moomoo returned no usable price snapshot for the watchlist.'] }));
         const diagnostics = document.getElementById('strategy-lab-diagnostics');

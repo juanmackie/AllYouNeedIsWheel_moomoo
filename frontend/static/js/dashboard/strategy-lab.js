@@ -22,12 +22,12 @@ const LANE_COPY = {
     condor: {
         eyebrow: 'Lane 1 · defined risk',
         title: 'Index/ETF iron condor',
-        rule: '0-3 DTE. Short strikes near 0.20 delta, one symmetric wing width. Ranked by return on maximum loss per day.',
+        rule: '0-3 DTE. Short strikes near 0.20 delta, one symmetric wing width. Ranked by return on maximum loss per day. Same-day expiries drop out once the session has closed.',
     },
     momentum_gamma: {
         eyebrow: 'Lane 2 · direction',
         title: 'Momentum gamma',
-        rule: '0-2 DTE. A 1% move picks the side; OTM 0.20-0.50 delta. Continuation only (the guide\'s dip-rebound entry is not modelled). Ranked by gamma per premium dollar.',
+        rule: '0-2 DTE. A 1% move picks the side; OTM 0.20-0.50 delta. Continuation only (the guide\'s dip-rebound entry is not modelled). Ranked by gamma per premium dollar. Same-day expiries drop out after the close.',
     },
     lotto: {
         eyebrow: 'Lane 3 · asymmetry',
@@ -63,7 +63,11 @@ function quoteTime(value) {
     if (!value) return '';
     const parsed = new Date(value);
     if (Number.isNaN(parsed.getTime())) return '';
-    return parsed.toISOString().slice(11, 19) + 'Z';
+    const iso = parsed.toISOString();
+    const time = `${iso.slice(11, 19)}Z`;
+    // Same-day stamps stay compact; older ones carry their date so a stale
+    // scan cannot look current.
+    return iso.slice(0, 10) === new Date().toISOString().slice(0, 10) ? time : `${iso.slice(0, 10)} ${time}`;
 }
 
 function el(tag, className = '', text = null) {

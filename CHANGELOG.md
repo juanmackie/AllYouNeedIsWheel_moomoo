@@ -9,9 +9,12 @@ DTE momentum gamma confirmed by a 1% session move, and 3-10 DTE far-OTM
 lottos on underlyings at least 25% below their 52-week high (or within 15% of
 their 52-week low). The scan is explicit
 (never part of a wheel refresh), reads only Moomoo prices, security types,
-contract directories, and option quotes, is bounded to five symbols and three
-signals per lane, and returns a named skip reason for every watchlist symbol
-without a signal. It writes no snapshot, ticket, or ledger row, and the section
+contract directories, and option quotes (query-only to the broker; discovered
+ranges persist in the shared directory cache with the same 7-day retention as
+wheel scans), is bounded to five symbols and three signals per lane, and
+returns a named skip reason for every watchlist symbol without a signal.
+Same-day expiries drop out of the condor and momentum lanes once the session
+has closed, and crossed markets (ask below bid) are dropped as broker junk. It writes no snapshot, ticket, or ledger row, and the section
 has no copy or order control. The source strategies' intraday order flow, the guide's dip-rebound entry,
 news catalysts, and monthly-close timing are deleted rather than simulated
 because the desk has no Moomoo evidence for them. The condor lane reproduces the guide's
