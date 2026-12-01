@@ -456,6 +456,143 @@ class StubIVEarningsService:
         return {"successful": 0, "failed": 0}
 
 
+class StubStrategyLabService:
+    """Deterministic research lanes; the real route and panel are exercised."""
+
+    def scan(self):
+        return {
+            "success": True,
+            "research_only": True,
+            "source": "moomoo",
+            "generated_at": "2026-09-05T16:00:10+00:00",
+            "session": {"market_open": False, "as_of_et": "2026-09-05T12:00:00-04:00"},
+            "universe": {
+                "group_name": "My Watchlist",
+                "status": "ok",
+                "explanation": "",
+                "count": 3,
+            },
+            "diagnostics": [],
+            "strategies": [
+                {
+                    "key": "condor",
+                    "scanned": 1,
+                    "more_count": 0,
+                    "signals": [
+                        {
+                            "status": "signal",
+                            "strategy": "condor",
+                            "ticker": "SPX",
+                            "source": "moomoo",
+                            "security_type": "index",
+                            "settlement": "cash",
+                            "spot": 7610.0,
+                            "expiration": "2026-09-08",
+                            "dte": 1,
+                            "legs": [
+                                {"action": "BUY", "right": "PUT", "strike": 7555.0, "price": 0.1, "delta": 0.03},
+                                {"action": "SELL", "right": "PUT", "strike": 7570.0, "price": 1.6, "delta": 0.2},
+                                {"action": "SELL", "right": "CALL", "strike": 7660.0, "price": 1.8, "delta": 0.2},
+                                {"action": "BUY", "right": "CALL", "strike": 7675.0, "price": 0.1125, "delta": 0.03},
+                            ],
+                            "width": 15.0,
+                            "credit_per_contract": 318.75,
+                            "max_profit_per_contract": 318.75,
+                            "max_loss_per_contract": 1181.25,
+                            "return_on_risk": 0.2698,
+                            "ror_per_day": 0.2698,
+                            "risk_reward": 3.7059,
+                            "breakeven_low": 7566.81,
+                            "breakeven_high": 7663.19,
+                            "quote_fetched_at_utc": "2026-09-05T16:00:05+00:00",
+                        }
+                    ],
+                    "skipped": [
+                        {
+                            "status": "skipped",
+                            "ticker": "TSLA",
+                            "reason_code": "not_index",
+                            "reason": "not a broker-verified index/ETF",
+                        }
+                    ],
+                    "no_signal_reason": "",
+                },
+                {
+                    "key": "momentum_gamma",
+                    "scanned": 1,
+                    "more_count": 1,
+                    "signals": [
+                        {
+                            "status": "signal",
+                            "strategy": "momentum_gamma",
+                            "ticker": "SPY",
+                            "source": "moomoo",
+                            "spot": 752.0,
+                            "prev_close": 744.0,
+                            "day_change_pct": 1.08,
+                            "direction": "up",
+                            "expiration": "2026-09-08",
+                            "dte": 2,
+                            "right": "CALL",
+                            "strike": 755.0,
+                            "ask": 4.3,
+                            "cost_per_contract": 430.0,
+                            "delta": 0.34,
+                            "gamma": 0.12,
+                            "gamma_per_dollar": 0.000279,
+                            "breakeven": 759.3,
+                            "move_to_breakeven_pct": 0.97,
+                            "open_interest": 500,
+                            "volume": 25,
+                            "quote_fetched_at_utc": "2026-09-05T16:00:05+00:00",
+                        }
+                    ],
+                    "skipped": [
+                        {
+                            "status": "skipped",
+                            "ticker": "AAPL",
+                            "reason_code": "no_move",
+                            "reason": "session move +0.20% is below the 1.0% confirmation",
+                        }
+                    ],
+                    "no_signal_reason": "",
+                },
+                {
+                    "key": "lotto",
+                    "scanned": 1,
+                    "more_count": 0,
+                    "signals": [
+                        {
+                            "status": "signal",
+                            "strategy": "lotto",
+                            "ticker": "NVDA",
+                            "source": "moomoo",
+                            "spot": 155.0,
+                            "expiration": "2026-09-11",
+                            "dte": 6,
+                            "right": "CALL",
+                            "strike": 200.0,
+                            "ask": 0.14,
+                            "cost_per_contract": 14.0,
+                            "delta": 0.02,
+                            "breakeven": 200.14,
+                            "move_to_breakeven_pct": 29.12,
+                            "open_interest": 500,
+                            "volume": 10,
+                            "high_52w": 212.0,
+                            "low_52w": 90.0,
+                            "drawdown_pct": 26.89,
+                            "range_position": 0.5328,
+                            "quote_fetched_at_utc": "2026-09-05T16:00:05+00:00",
+                        }
+                    ],
+                    "skipped": [],
+                    "no_signal_reason": "",
+                },
+            ],
+        }
+
+
 def build_stub_registry(db, config):
     options = StubOptionsService(db, config)
     portfolio = StubPortfolioService()
@@ -474,6 +611,7 @@ def build_stub_registry(db, config):
         "portfolio": portfolio,
         "ivearnings": ivearnings,
         "wheel_runner": wheel_runner,
+        "strategy_lab": StubStrategyLabService(),
     }
 
 

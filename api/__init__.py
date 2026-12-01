@@ -327,32 +327,7 @@ def create_app(config=None):
     logger.info("Registering service factories")
     _register_services()
 
-    # Register blueprints
-    from api.routes import options, portfolio
-
-    app.register_blueprint(portfolio.bp)
-    app.register_blueprint(options.bp)
-
-    # Earnings calendar/IV (wheel earnings gate)
-    from api.routes import earnings
-
-    app.register_blueprint(earnings.bp)
-
-    # Settings (persisted wheel preset)
-    from api.routes import settings
-
-    app.register_blueprint(settings.bp)
-
-    # Watchlist (merged union with origins)
-    from api.routes import watchlist
-
-    app.register_blueprint(watchlist.bp)
-
-    # Wheel run (immutable snapshots + refresh attempts)
-    from api.routes import run
-
-    app.register_blueprint(run.bp)
-
+    _register_blueprints(app)
     logger.info("Registered API blueprints")
 
     trusted_hosts = parse_trusted_hosts(
@@ -446,6 +421,19 @@ def create_app(config=None):
 
     logger.info("API application created successfully")
     return app
+
+
+def _register_blueprints(app):
+    """Register HTTP blueprints; imports stay local to avoid import cycles."""
+    from api.routes import earnings, options, portfolio, run, settings, strategies, watchlist
+
+    app.register_blueprint(portfolio.bp)
+    app.register_blueprint(options.bp)
+    app.register_blueprint(earnings.bp)
+    app.register_blueprint(settings.bp)
+    app.register_blueprint(watchlist.bp)
+    app.register_blueprint(run.bp)
+    app.register_blueprint(strategies.bp)
 
 
 def _register_services():
@@ -542,6 +530,20 @@ def _register_services():
         )
 
     register_service("wheel_runner", _create_wheel_runner)
+
+    def _create_strategy_lab():
+        from flask import current_app
+
+        from api.services.strategy_lab_service import StrategyLabService
+
+        options_service = get_service("options")
+        return StrategyLabService(
+            connection_provider=options_service._ensure_connection,
+            watchlist_provider=options_service.watchlist_manager,
+            database=current_app.config.get("database"),
+        )
+
+    register_service("strategy_lab", _create_strategy_lab)
 
     def _create_outcome_service():
         from api.services.config import get_config

@@ -1577,3 +1577,85 @@ hr { border: 0; border-top: 1px solid var(--ft-rule-soft); margin: 16px 0; }
   #top-recommendations-section .row { margin-right: 0; margin-left: 0; }
   .form-control, .form-select { min-height: 44px; }
 }
+
+/* ── STRATEGY LAB (research lanes) ───────────────────────────── */
+#strategy-lab-section {
+  margin-top: 20px;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--ft-rule-soft);
+  scroll-margin-top: 12px;
+}
+#strategy-lab-section .app-section__header > div:first-child { flex: 1 1 520px; }
+#strategy-lab-section .app-section__header p { max-width: 78ch; }
+#strategy-lab-lanes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+@media (max-width: 991.98px) {
+  #strategy-lab-lanes { grid-template-columns: minmax(0, 1fr); }
+}
+.strategy-lab__lane-column { min-width: 0; }
+.strategy-lab__lane {
+  border: 1px solid var(--ft-rule-soft);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+}
+.strategy-lab__lane-header {
+  border-bottom: 1px solid var(--ft-rule-soft);
+  padding-bottom: 8px;
+  margin-bottom: 4px;
+}
+.strategy-lab__lane-header h3 {
+  font-family: var(--ft-font-display);
+  letter-spacing: -0.02em;
+}
+.strategy-lab__card {
+  border-top: 1px solid var(--ft-rule-softer);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.strategy-lab__card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.strategy-lab__ticker {
+  font-family: var(--ft-font-mono);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+.strategy-lab__headline {
+  font-family: var(--ft-font-display);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 4px 0 2px;
+}
+.strategy-lab__legs {
+  font-family: var(--ft-font-mono);
+  font-size: 11px;
+  color: var(--ft-ink-soft);
+  line-height: 1.5;
+}
+.strategy-lab__metric-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 1px 0;
+}
+.strategy-lab__source {
+  margin-top: 6px;
+  font-family: var(--ft-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.strategy-lab__skipped ul {
+  max-height: 160px;
+  overflow-y: auto;
+}
+.strategy-lab__skipped li { padding: 2px 0; }

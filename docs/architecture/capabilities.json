@@ -53,7 +53,6 @@
       "core/wheel_decision.py": 922
     },
     "function_baseline": {
-      "api/__init__.py::create_app": 153,
       "api/routes/run.py::evaluate_copy_check": 235,
       "api/services/iv_earnings_service.py::IVEarningsService.get_earnings_info": 175,
       "api/services/iv_earnings_service.py::IVEarningsService.refresh_stale_event_context": 220,
@@ -358,6 +357,23 @@
       ],
       "tests": [
         "tests/test_response_consistency.py"
+      ]
+    },
+    {
+      "id": "strategy-lab-research",
+      "summary": "On-demand, read-only research lanes for the r/optionstrading guide: 0-3 DTE index/ETF iron condors, 0-2 DTE momentum gamma, and 3-10 DTE far-OTM lottos, bounded to the Moomoo watchlist group. Never enters the wheel snapshot, copy surface, or trading ledger.",
+      "entry_points": [
+        "POST /api/strategies/scan",
+        "core.strategy_lab.evaluate_condor"
+      ],
+      "owns": [
+        "core/strategy_lab.py",
+        "api/services/strategy_lab_service.py",
+        "api/routes/strategies.py"
+      ],
+      "tests": [
+        "tests/test_strategy_lab.py",
+        "tests/test_routes_strategies.py"
       ]
     },
     {

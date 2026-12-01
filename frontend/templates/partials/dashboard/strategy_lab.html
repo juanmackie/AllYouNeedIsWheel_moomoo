@@ -1,0 +1,21 @@
+<section class="app-section strategy-lab" id="strategy-lab-section" aria-labelledby="strategy-lab-title">
+    <div class="app-section__header">
+        <div>
+            <span class="ft-section__num">04 &middot; STRATEGY LAB</span>
+            <span class="app-section__eyebrow">Research only</span>
+            <h2 id="strategy-lab-title">Three source strategies</h2>
+            <p>Signals for index/ETF iron condors, short-dated momentum gamma, and far-OTM lottos. Every input is Moomoo evidence: watchlist quotes, option chains, and the 52-week price range.</p>
+            <p class="small text-muted mb-0">No copy tickets here; the wheel shortlist keeps its own contract. Intraday order flow, dip-rebound entries, news catalysts, and monthly-close timing are not modelled because the desk has no Moomoo evidence for them.</p>
+        </div>
+        <div class="app-section__actions">
+            <small id="strategy-lab-meta" class="text-muted d-none"></small>
+            <button id="strategy-lab-scan" class="btn btn-outline-primary btn-sm" type="button">
+                <i class="bi bi-radar"></i> Run strategy scan
+            </button>
+        </div>
+    </div>
+    <p id="strategy-lab-state" class="small text-muted" role="status" aria-live="polite">Not scanned yet. This bounded scan reads Moomoo chains only when you ask; the wheel refresh never runs it.</p>
+    <div id="strategy-lab-diagnostics" class="alert alert-warning small d-none" role="alert"></div>
+    <div id="strategy-lab-lanes"></div>
+    <p class="app-section__footer mb-0">Source strategies: r/optionstrading posters Electronic_Cable_177 (1DTE index condors), CherryBlossom_Cox (0-2DTE momentum), and chicanerylane (far-OTM lottos). Signals are recomputed locally from Moomoo quotes; no Reddit data feeds any pick.</p>
+</section>

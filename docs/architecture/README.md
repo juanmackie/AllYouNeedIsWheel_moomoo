@@ -212,6 +212,15 @@ Shared HTTP response shapes and source-policy metadata for broker-authoritative 
 - **Focused tests:** `tests/test_response_consistency.py`
 - **Verify:** `uv run python scripts/ci_pytest.py tests/test_response_consistency.py -q`
 
+### `strategy-lab-research`
+
+On-demand, read-only research lanes for the r/optionstrading guide: 0-3 DTE index/ETF iron condors, 0-2 DTE momentum gamma, and 3-10 DTE far-OTM lottos, bounded to the Moomoo watchlist group. Never enters the wheel snapshot, copy surface, or trading ledger.
+
+- **Owned modules:** `core/strategy_lab.py`, `api/services/strategy_lab_service.py`, `api/routes/strategies.py`
+- **Entry points:** `POST /api/strategies/scan`, `core.strategy_lab.evaluate_condor`
+- **Focused tests:** `tests/test_strategy_lab.py`, `tests/test_routes_strategies.py`
+- **Verify:** `uv run python scripts/ci_pytest.py tests/test_strategy_lab.py tests/test_routes_strategies.py -q`
+
 ### `order-execution`
 
 Isolated opt-in wheel order execution: SQLite order ledger, kill switch, SIMULATE-first Moomoo order adapter, risk-gated engine, bounded US-RTH daemon, and operator CLI.

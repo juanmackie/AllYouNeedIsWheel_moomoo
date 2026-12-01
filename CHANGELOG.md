@@ -2,6 +2,21 @@
 
 ## Unreleased — Smaller desk, faster scan, explicit exit discipline
 
+Added: a research **Strategy lab** between the wheel shortlist and Account. Three
+on-demand lanes reproduce the r/optionstrading guide without external data:
+0-3 DTE index/ETF iron condors near 0.20 delta (`POST /api/strategies/scan`), 0-2
+DTE momentum gamma confirmed by a 1% session move, and 3-10 DTE far-OTM
+lottos on underlyings at least 25% below their 52-week high (or within 15% of
+their 52-week low). The scan is explicit
+(never part of a wheel refresh), reads only Moomoo prices, security types,
+contract directories, and option quotes, is bounded to five symbols and three
+signals per lane, and returns a named skip reason for every watchlist symbol
+without a signal. It writes no snapshot, ticket, or ledger row, and the section
+has no copy or order control. The source strategies' intraday order flow, the guide's dip-rebound entry,
+news catalysts, and monthly-close timing are deleted rather than simulated
+because the desk has no Moomoo evidence for them. The condor lane reproduces the guide's
+published SPX example exactly ($318.75 credit → $1,275 for four contracts).
+
 Deleted (no consumer, or proven not to inform a trade; recover from git history):
 the Monte Carlo NAV projection (`/api/portfolio/projection`, `core/monte_carlo.py`
 and the fan chart); Section 09 "Options table" and its routes (`/api/options/otm`,

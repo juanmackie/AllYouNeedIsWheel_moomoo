@@ -34,14 +34,24 @@ npm run test:e2e -- tests/e2e/preset-and-refresh.spec.js
 
 These cover visible failure/quota reasons and recovery actions, retained
 last-good results, a failed first refresh, API outages, rejected refresh requests,
-and quota warnings on a narrow screen. No live OpenD or production database is
-used by these fixtures.
+and quota warnings on a narrow screen. `tests/e2e/strategy-lab.spec.js` clicks the
+explicit Strategy lab scan and asserts all three research lanes render with no
+copy/ticket/order control. No live OpenD or production database is used by these
+fixtures.
 
 Focused shortlist checks:
 
 ```bash
 uv run python scripts/ci_pytest.py tests/test_connection.py tests/test_wheel_decision.py tests/test_score_regression.py tests/test_presets.py tests/test_portfolio_context.py tests/test_recommendations.py tests/test_run_model.py tests/test_wheel_parity.py tests/test_routes_options.py tests/test_routes_run.py -q
 npm test -- tests/frontend/top-recommendations.test.js
+```
+
+Strategy lab checks:
+
+```bash
+uv run python scripts/ci_pytest.py tests/test_strategy_lab.py tests/test_routes_strategies.py -q
+npm test -- tests/frontend/strategy-lab.test.js
+npx playwright test tests/e2e/strategy-lab.spec.js
 ```
 
 ## Manual Windows/OpenD smoke
@@ -219,3 +229,15 @@ Startup and refresh responsiveness checks:
 6. Verify HOLD/WAIT reasons, unknown measured win rate, invalid-NAV filtering,
    outcome expiry/assignment labels, and persistent growth baseline. No order,
    cancel, modify, or unlock control may appear.
+
+## Strategy lab smoke
+
+1. With OpenD logged in, open Strategy lab and run one scan. Confirm the
+   watchlist group name, scan time, and the three lane headers.
+2. Confirm every card shows a Moomoo quote time and a cost/credit metric, and
+   that the section has no copy, ticket, or order control.
+3. Open the skipped-symbol disclosure. Every watchlist symbol without a signal
+   must name a reason (for example `not_index`, `no_move`, `not_stretched`, or
+   `stale_price` during a live session).
+4. Confirm a wheel refresh does not trigger the strategy scan: no strategy
+   contract-directory or option-quote reads appear in the refresh log.

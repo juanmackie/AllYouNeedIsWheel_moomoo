@@ -51,6 +51,9 @@ symbols. A covered-call holding whose option data cannot be read appears in
 Option-contract watchlist entries are listed as unsupported and excluded from
 the underlying coverage total.
 
+### Strategy lab (research)
+- `POST /api/strategies/scan` — explicit, bounded, query-only scan for the three research lanes: 0-3 DTE index/ETF iron condors (`condor`), 0-2 DTE momentum gamma (`momentum_gamma`), and 3-10 DTE far-OTM lottos (`lotto`). Rate-limited to 4/min. It reads only Moomoo prices, security types, contract directories, and option quotes for the signed-in watchlist group, with at most five symbols and three signals per lane. Returns `success`, `research_only: true`, `source: "moomoo"`, `session`, `universe` (group name/status/explanation/count), `strategies[]` (`key`, `scanned`, `signals[]`, `more_count`, `skipped[]` with `ticker`/`reason_code`/`reason`, `no_signal_reason`), and `diagnostics[]`. Condor signals carry four legs, one symmetric wing width, executable credit, maximum loss, return on risk/day, and settlement; momentum signals carry direction, session change, strike, ask, cost, delta, gamma per premium dollar, and breakeven; lotto signals carry 52-week drawdown/range position, the cheapest qualifying call, delta, and breakeven. Nothing here enters `/api/run`, the copy-check route, a taken link, the snapshot, or the execution ledger; this endpoint has no copy or order surface. Internal failures return a sanitized `503` with `error_code: "strategy_scan_failed"`.
+
 ### Settings
 - `GET /api/settings` — presets, active key, effective read-only values
 - `POST /api/settings/preset` — persist `{preset: conservative|balanced|aggressive}`; service startup uses a valid saved selection before the configured default

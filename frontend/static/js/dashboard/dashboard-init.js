@@ -16,6 +16,7 @@ import { renderPnlPanel } from './pnl-panel.js';
 import { renderWeeklyIncome } from './weekly-income.js';
 import { loadLinkPrompt } from './link-prompt.js';
 import { initializeSectionNavigation } from './section-navigation.js';
+import { initializeStrategyLab } from './strategy-lab.js';
 
 let signalPanelsInitialized = false;
 let dashboardStartupInProgress = false;
@@ -72,6 +73,7 @@ export async function initializeDashboard() {
         initWatchlistPanel();
         initRunStrip();
         initializeTopRecommendations();
+        initializeStrategyLab();
         void Promise.resolve(loadRunStrip()).catch((error) => {
             console.error('Initial run strip load failed:', error);
         });

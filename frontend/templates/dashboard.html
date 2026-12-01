@@ -29,6 +29,7 @@
     <span class="dashboard-section-nav__label">Review</span>
     <a href="#next-actions-section">Next actions</a>
     <a href="#top-recommendations-section">Signals</a>
+    <a href="#strategy-lab-section">Strategy lab</a>
     <a href="#account-capital">Account &amp; income</a>
   </div>
   <div class="dashboard-section-nav__group" role="group" aria-label="Explore">
@@ -43,10 +44,13 @@
 {# Primary signals remain visible and own their feature heading. #}
 {% include "partials/dashboard/top_recommendations.html" %}
 
+{# Research lanes are explicit/on-demand and never part of the wheel snapshot. #}
+{% include "partials/dashboard/strategy_lab.html" %}
+
 <section class="dashboard-area dashboard-area--account dashboard-capital-group" id="account-capital" aria-labelledby="account-area-title">
   <header class="dashboard-area__header">
     <div class="dashboard-area__heading">
-      <span class="ft-section__num" id="account-area-title">04 · ACCOUNT &amp; INCOME</span>
+      <span class="ft-section__num" id="account-area-title">05 · ACCOUNT &amp; INCOME</span>
       <p class="dashboard-area__description">Broker-reported capital, buying power, and recorded premium.</p>
     </div>
   </header>
@@ -59,7 +63,7 @@
 <details class="ft-section dashboard-disclosure dashboard-area--secondary mt-4" id="growth-area">
   <summary class="dashboard-disclosure__summary">
     <div>
-      <span class="ft-section__num">05 · GROWTH</span>
+      <span class="ft-section__num">06 · GROWTH</span>
       <h2>Portfolio growth</h2>
       <span class="dashboard-disclosure__description">Review account history and flow-adjusted investment growth.</span>
     </div>
@@ -73,7 +77,7 @@
 <details class="ft-section dashboard-disclosure dashboard-area--secondary mt-3" id="outcomes-area">
   <summary class="dashboard-disclosure__summary">
     <div>
-      <span class="ft-section__num">06 · OUTCOMES</span>
+      <span class="ft-section__num">07 · OUTCOMES</span>
       <h2>Outcome history</h2>
       <span class="dashboard-disclosure__description">Compare quoted signals with fills, fees, and measured outcomes.</span>
     </div>
@@ -87,7 +91,7 @@
 <details class="ft-section dashboard-disclosure dashboard-area--secondary mt-3" id="watchlist-area">
   <summary class="dashboard-disclosure__summary">
     <div>
-      <span class="ft-section__num">07 · WATCHLIST</span>
+      <span class="ft-section__num">08 · WATCHLIST</span>
       <h2>Watchlist controls</h2>
       <span class="dashboard-disclosure__description">Review symbols in the Moomoo watchlist group used by the scan.</span>
     </div>

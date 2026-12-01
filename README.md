@@ -19,6 +19,9 @@ manual copy-to-ticket suggestions for your broker UI.
    the page through grouped Review and Explore links. Growth, Outcomes,
    Watchlist, and Options each have their own expandable area.
    The active watchlist and scan provenance remain visible at the page foot.
+   The Strategy lab section is separate: click **Run strategy scan** for the
+   research condor/momentum/lotto lanes; it never runs during a wheel refresh
+   and produces no copyable ticket.
    During refresh, check the current broker step and elapsed time; a long
    discovery call can stay on the same step. Restarting the app marks an
    interrupted attempt failed with retry guidance and retains saved results.
@@ -49,6 +52,13 @@ keeps its existing warning rather than delaying the run.
 - **Moomoo/OpenD is the only actionable source.** Account, cash, positions,
   quotes, and option chains must come from the broker. External data can
   explain gaps but can never create a pick.
+- **The Strategy lab is research, not a wheel decision.** Its condor, momentum,
+  and lotto rows come from the same Moomoo broker but never enter the immutable
+  wheel snapshot, Next actions, the copy surface, or the execution ledger. The
+  scan is explicit and bounded to the same Moomoo watchlist group as the wheel scan (five symbols per lane),
+  and it deletes the source strategies' intraday order flow, dip-rebound entries,
+  news catalysts, and monthly-close timing because the desk has no Moomoo
+  evidence for them.
 - The scan universe is the **complete canonical union** of the named Moomoo
   watchlist group + app-managed SQLite symbols (+ legacy config list),
   canonicalized and source-labelled. If the union cannot fit the OpenD quota
