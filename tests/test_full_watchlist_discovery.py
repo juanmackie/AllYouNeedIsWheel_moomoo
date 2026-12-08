@@ -207,10 +207,15 @@ def test_fitting_candidates_precede_review_only_but_keep_rank_key(scan):
     assert flags == sorted(flags)
     assert False in flags and True in flags
     assert {pick["ticker"] for pick in picks if pick["research_only"]} == {"TICK20"}
+    # Pin the read-time session clock: the eligibility view must not depend on
+    # when the suite runs. 08:00 ET is pre-open, 10:00 ET is scheduled open.
+    market_clock = market_now()
+    closed_et = market_clock.replace(hour=8, minute=0, second=0, microsecond=0)
+    open_et = market_clock.replace(hour=10, minute=0, second=0, microsecond=0)
     for market_open in (False, True):
         with patch("core.wheel_runner.is_market_open", return_value=market_open):
             snapshot = WheelRunner(db, MagicMock(), {})._build_snapshot("SIMULATE", "test", "", result, portfolio, [])
-        effective = recompute_effective_snapshot(snapshot.to_dict())
+        effective = recompute_effective_snapshot(snapshot.to_dict(), now_et=open_et if market_open else closed_et)
         assert all(
             pick["eligibility"]["mode"] == "review_only" for pick in effective["csp_picks"] if pick.get("research_only")
         )

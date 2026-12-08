@@ -27,15 +27,22 @@ from tests.fixtures import (
     get_yfinance_fallback_scenario,
 )
 
-_market_closed_patch = patch.object(_wheel_decision, "is_market_open", return_value=False)
-_market_closed_patch.start()
+
+class _MarketClosedCase(unittest.TestCase):
+    """Score regressions assume a closed market.
+
+    The assumption is scoped to each test with ``addCleanup``. A module-level
+    ``patch.start()`` leaked into later test modules: pytest never calls the
+    unittest-style ``tearDownModule`` hook, so the mock outlived this file.
+    """
+
+    def setUp(self):
+        patcher = patch.object(_wheel_decision, "is_market_open", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
 
-def tearDownModule():
-    _market_closed_patch.stop()
-
-
-class TestScoreRegression(unittest.TestCase):
+class TestScoreRegression(_MarketClosedCase):
     """Golden-path regression tests for score_contract()."""
 
     # -- Covered Call scenarios ----------------------------
@@ -257,7 +264,7 @@ class TestScoreRegression(unittest.TestCase):
         self.assertNotIn("IV-adj", " ".join(result.rationale))
 
 
-class TestScoreRankOrder(unittest.TestCase):
+class TestScoreRankOrder(_MarketClosedCase):
     """Tests that ranking rules produce correct ordering."""
 
     def test_tight_spread_beats_high_yield_wide_spread(self):
@@ -317,7 +324,7 @@ class TestScoreRankOrder(unittest.TestCase):
         self.assertEqual(result_normal.capital_velocity_per_day, result_earnings.capital_velocity_per_day)
 
 
-class TestRationalePresent(unittest.TestCase):
+class TestRationalePresent(_MarketClosedCase):
     """Every scored contract must explain itself in its rationale."""
 
     def test_rationale_not_empty(self):

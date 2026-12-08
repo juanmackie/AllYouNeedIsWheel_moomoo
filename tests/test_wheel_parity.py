@@ -19,6 +19,8 @@ import unittest
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
+import pytest
+
 import core.wheel_decision as _wheel_decision
 from core.presets import get_preset
 from core.run_model import RunMetadata, WheelRunSnapshot, utc_now_iso
@@ -26,12 +28,16 @@ from core.ticker_utils import canonical_underlying
 from core.wheel_decision import WheelDecision, score_contract
 from core.wheel_runner import opaque_account_id
 
-_market_closed_patch = patch.object(_wheel_decision, "is_market_open", return_value=False)
-_market_closed_patch.start()
 
+@pytest.fixture(autouse=True)
+def _market_closed():
+    """Default the market to closed for this module only.
 
-def tearDownModule():
-    _market_closed_patch.stop()
+    A module-level ``patch.start()`` leaked into later test modules whenever
+    pytest skipped the unittest-style ``tearDownModule`` hook.
+    """
+    with patch.object(_wheel_decision, "is_market_open", return_value=False):
+        yield
 
 
 def _option(**overrides):

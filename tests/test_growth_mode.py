@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from core.growth_mode import (
     classify_covered_call_intent,
     compute_confidence_score,
@@ -22,6 +24,20 @@ from core.growth_mode import (
     should_block_for_data_quality,
 )
 from core.wheel_decision import score_contract
+
+
+@pytest.fixture(autouse=True)
+def _market_closed_for_scoring():
+    """Keep scoring assertions independent of market hours.
+
+    The quote-freshness fail-closed gate in ``core.wheel_decision`` only
+    triggers while the US market is open, so without this the module passed or
+    failed depending on when the suite ran. Freshness-specific tests patch the
+    gate explicitly.
+    """
+    with patch("core.wheel_decision.is_market_open", return_value=False):
+        yield
+
 
 # ---------------------------------------------------------------------------
 # Helpers

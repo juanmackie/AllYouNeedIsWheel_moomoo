@@ -6,6 +6,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+import pytest
+
 import core.wheel_decision as _wd_module
 from core.position_scorer import score_existing_position
 from core.wheel_decision import (
@@ -17,16 +19,18 @@ from core.wheel_decision import (
     score_contract,
 )
 
+
 # Deterministic across market hours: the freshness fail-closed gate only
 # triggers when the market is open. Unit tests assert scoring outcomes
 # independent of quote freshness, so default the market to closed;
 # freshness-specific tests patch is_market_open explicitly to True.
-_is_market_open_patch = patch.object(_wd_module, "is_market_open", return_value=False)
-_is_market_open_patch.start()
-
-
-def tearDownModule():
-    _is_market_open_patch.stop()
+# The patch is scoped to this module: a module-level ``patch.start()`` leaked
+# into later test modules whenever pytest skipped the unittest-style
+# ``tearDownModule`` hook.
+@pytest.fixture(autouse=True)
+def _market_closed():
+    with patch.object(_wd_module, "is_market_open", return_value=False):
+        yield
 
 
 class TestWheelDecisionDataclass(unittest.TestCase):

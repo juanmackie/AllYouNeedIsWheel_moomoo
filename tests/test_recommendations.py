@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
+import pytest
 
 from api.services.recommendation_ranking import (
     csp_tail_risk_gate,
@@ -22,6 +23,19 @@ from core.quote_cache import OptionChainCache
 from core.ticker_utils import format_symbol
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+@pytest.fixture(autouse=True)
+def _market_closed_for_scoring():
+    """Keep scoring assertions independent of market hours.
+
+    The quote-freshness fail-closed gate in ``core.wheel_decision`` only
+    triggers while the US market is open, so without this the module passed or
+    failed depending on when the suite ran. Freshness-specific tests patch the
+    gate explicitly.
+    """
+    with patch("core.wheel_decision.is_market_open", return_value=False):
+        yield
 
 
 class TestRecommendationEngine(unittest.TestCase):

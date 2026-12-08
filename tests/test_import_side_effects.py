@@ -245,6 +245,30 @@ class TestMoomooSdkLogDirBootstrap(unittest.TestCase):
         self.assertEqual(offenders, [], "modules must prepare the SDK log dir before importing moomoo")
 
 
+class TestTestModuleIsolation(unittest.TestCase):
+    """Test modules must not patch runtime globals at import time.
+
+    pytest runs every test module in one process. A module-level
+    ``patch.start()`` outlives its file: the unittest-style ``tearDownModule``
+    hook is not guaranteed to run, so the mock leaked into later modules and
+    made the suite order-dependent (a whole file of failures depended on
+    which tests ran first). Scope such patches with a fixture or
+    ``addCleanup`` instead.
+    """
+
+    def test_no_module_level_patch_start(self):
+        offenders = []
+        for path in sorted((_REPO_ROOT / "tests").glob("test_*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in tree.body:
+                if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
+                    continue
+                func = node.value.func
+                if isinstance(func, ast.Attribute) and func.attr == "start":
+                    offenders.append(f"{path.name}:{node.lineno}")
+        self.assertEqual(offenders, [], f"module-level mock.start() leaks across test files: {offenders}")
+
+
 def _runtime_python_files():
     roots = [
         _REPO_ROOT / "api",
