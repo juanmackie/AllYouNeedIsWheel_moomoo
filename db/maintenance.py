@@ -1,10 +1,11 @@
 """Time-gated retention pruning for a long-running dashboard process.
 
-``OptionsDatabase.prune_retained_data`` runs once when the database object is
-constructed. A container that stays up for months never constructs another one,
-so ``option_chain_snapshots`` (14-day retention) and ``option_contracts``
-(7-day) grow without bound. This module gates the same prune on the completed
-run path: at most once per ``PRUNE_INTERVAL_HOURS``.
+``OptionsDatabase`` construction used to prune unconditionally, but a
+container that stays up for months never constructs another one, so
+``option_chain_snapshots`` (14-day retention) and ``option_contracts``
+(7-day) would grow without bound. This module therefore gates the prune on
+the run path AND at construction: at most once per ``PRUNE_INTERVAL_HOURS``
+shared through the stamp below, whichever path gets there first.
 
 The gate is the ``settings`` row that ``prune_retained_data`` stamps on every
 successful prune, so:
