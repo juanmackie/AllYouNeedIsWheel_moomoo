@@ -8,6 +8,10 @@ SCHEMA_VERSION = 13
 
 
 def create_tables(conn):
+    # One transaction instead of ~27 autocommitted DDL fsyncs; commit only if we opened it.
+    own_transaction = not conn.in_transaction
+    if own_transaction:
+        conn.execute("BEGIN")
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -68,10 +72,7 @@ def create_tables(conn):
         )
     """)
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_iv_history_ticker_timestamp
-        ON iv_history(ticker, timestamp)
-    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_iv_history_ticker_timestamp ON iv_history(ticker, timestamp)")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS earnings_calendar (
@@ -91,15 +92,11 @@ def create_tables(conn):
         )
     """)
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_earnings_calendar_ticker_date
-        ON earnings_calendar(ticker, earnings_date)
-    """)
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_earnings_calendar_ticker_date ON earnings_calendar(ticker, earnings_date)"
+    )
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_earnings_calendar_last_updated
-        ON earnings_calendar(last_updated)
-    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_earnings_calendar_last_updated ON earnings_calendar(last_updated)")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS trade_events (
@@ -126,10 +123,7 @@ def create_tables(conn):
         )
     """)
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_trade_events_ticker_timestamp
-        ON trade_events(ticker, timestamp)
-    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_trade_events_ticker_timestamp ON trade_events(ticker, timestamp)")
 
     # ── Wheel Scan Ledger (borrowed from Vibe-Trading run cards) ────────────
     cursor.execute("""
@@ -153,15 +147,9 @@ def create_tables(conn):
         )
     """)
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_scan_ledger_timestamp
-        ON scan_ledger(timestamp)
-    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_scan_ledger_timestamp ON scan_ledger(timestamp)")
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_scan_ledger_type_ts
-        ON scan_ledger(scan_type, timestamp)
-    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_scan_ledger_type_ts ON scan_ledger(scan_type, timestamp)")
 
     # ── Wheel Playbook Hypotheses (borrowed from Vibe-Trading hypothesis registry) ──
     cursor.execute("""
@@ -179,15 +167,9 @@ def create_tables(conn):
         )
     """)
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_option_chain_snapshots_ticker
-        ON option_chain_snapshots(ticker)
-    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_option_chain_snapshots_ticker ON option_chain_snapshots(ticker)")
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_option_chain_snapshots_as_of
-        ON option_chain_snapshots(as_of)
-    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_option_chain_snapshots_as_of ON option_chain_snapshots(as_of)")
 
     # ── Portfolio Snapshots (one row per completed run, for equity history) ──
     cursor.execute("""
@@ -207,10 +189,7 @@ def create_tables(conn):
         )
     """)
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_portfolio_snapshots_captured_at
-        ON portfolio_snapshots(captured_at)
-    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_portfolio_snapshots_captured_at ON portfolio_snapshots(captured_at)")
 
     # ── Broker option/stock fills (schema v10, outcome attribution) ────────
     # Verified executions from OpenD deal queries. fill_id (broker deal id)
@@ -242,15 +221,13 @@ def create_tables(conn):
         )
     """)
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_option_fills_account_time
-        ON option_fills(env, account_id, captured_at)
-    """)
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_option_fills_account_time ON option_fills(env, account_id, captured_at)"
+    )
 
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_option_fills_contract_time
-        ON option_fills(ticker, contract_key, captured_at)
-    """)
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_option_fills_contract_time ON option_fills(ticker, contract_key, captured_at)"
+    )
 
     # ── Account cash flows (schema v10) — deposits/withdrawals etc. ────────
     # Persisted separately so trading-profit attribution can exclude capital
@@ -277,6 +254,8 @@ def create_tables(conn):
         CREATE INDEX IF NOT EXISTS idx_account_cash_flows_account_date
         ON account_cash_flows(env, account_id, clearing_date)
     """)
+    if own_transaction:
+        conn.commit()
 
 
 def migrate_database(db_path):
