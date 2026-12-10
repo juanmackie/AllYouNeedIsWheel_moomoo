@@ -13,7 +13,7 @@ from .fills_repository import CashFlowRepository, FillsRepository
 from .iv_repository import IVRepository
 from .option_chain_repository import OptionChainRepository
 from .portfolio_snapshots_repository import PortfolioSnapshotsRepository
-from .schema import create_tables, migrate_database
+from .schema import SCHEMA_VERSION, create_tables, migrate_database
 from .sqlite_pool import (
     get_connection_pool_stats,
     pooled_connection,
@@ -125,7 +125,17 @@ class OptionsDatabase:
         register_pool_handle(self.db_path)
 
         with pooled_connection(self.db_path) as conn:
+            # A fresh database (no tables yet) gets the current shape from
+            # create_tables except the newest migration's objects
+            # (option_contracts, v13). Stamping SCHEMA_VERSION - 1 lets
+            # migrate_database add only those instead of walking every
+            # historical block (13 commits, table rebuilds) over tables that
+            # were just created. Databases with existing tables — including
+            # legacy ones still at user_version 0 — keep the full walk.
+            is_fresh = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0] == 0
             create_tables(conn)
+            if is_fresh:
+                conn.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION) - 1}")
             conn.commit()
         migrate_database(self.db_path)
 
