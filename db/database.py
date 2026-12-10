@@ -147,7 +147,16 @@ class OptionsDatabase:
         self._option_chains = OptionChainRepository(self.db_path)
         self._portfolio_snapshots = PortfolioSnapshotsRepository(self.db_path)
 
-        self.prune_retained_data()
+        if not is_fresh:
+            # Retention goes through the same 24h gate as the run path
+            # (db.maintenance): an unconditional prune here re-swept on every
+            # construction and broke the gate's restart invariant. A fresh
+            # database has only empty tables, so there is nothing to delete;
+            # its first prune happens at the next open or run. The import is
+            # lazy because db.maintenance imports this module.
+            from .maintenance import maybe_prune_retained_data
+
+            maybe_prune_retained_data(self)
         logger.info("OptionsDatabase initialized at %s", self.db_path)
         logger.debug(
             "Repositories: IV=%s Earnings=%s TradeEvents=%s OptionChains=%s",
