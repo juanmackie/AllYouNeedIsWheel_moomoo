@@ -1,0 +1,5 @@
+experiment	commit	metric	status	description
+0	c2d86a1	55.09	baseline	mean of 2 runs (49.68,60.50) pytest tests/test_database.py unmodified
+1	8fad97b	37.90	keep	fresh DBs stamp v12 so migrate adds only v13 (mean 38.96,36.84)
+2	35cf998	16.41	keep	one-transaction create_tables DDL plus compact index DDL (mean 14.84,17.98)
+3	1dd989c	14.22	keep	gated retention prune at construction, skip fresh (mean 14.89,13.54)
