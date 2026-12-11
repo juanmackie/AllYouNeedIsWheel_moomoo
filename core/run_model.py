@@ -420,7 +420,7 @@ class RunMetadata:
     preset_key: str
     preset_version: int
     market_state: str  # open | closed | unknown
-    status: str  # ready | partial | planning | stale
+    status: str  # persisted: ready | partial | planning; "stale" is read-time only (effective_status)
     errors: tuple[str, ...] = ()
     partial_symbols: tuple[str, ...] = ()
     stale_symbols: tuple[str, ...] = ()
