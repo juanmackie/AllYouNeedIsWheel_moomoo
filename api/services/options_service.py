@@ -61,6 +61,10 @@ class OptionsService:
             cash_calculator_provider=self.portfolio_context_helper,
         )
 
+    def ensure_connection(self):
+        """Public consumer seam for cross-package callers (core/routes/composition)."""
+        return self._ensure_connection()
+
     def _ensure_connection(self):
         """
         Ensure that the moomoo connection exists and is connected.
@@ -149,6 +153,10 @@ class OptionsService:
     def get_stock_price(self, ticker):
         """Get stock price (delegates to options_data)"""
         return self.options_data.get_stock_price(ticker)
+
+    def get_portfolio_context(self, refresh=True):
+        """Public consumer seam for cross-package callers (core/routes/composition)."""
+        return self._get_portfolio_context(refresh=refresh)
 
     def _get_portfolio_context(self, refresh=True):
         """Get portfolio context (delegates to portfolio_context_helper)."""

@@ -722,7 +722,7 @@ def run_copy_check():
 
 def _options_service_fetch_live_positions():
     service = _get_options_service()
-    return service._get_portfolio_context(refresh=True)
+    return service.get_portfolio_context(refresh=True)
 
 
 def _options_service_fetch_live_chain(*, ticker, expiration, right, strike):
@@ -731,7 +731,7 @@ def _options_service_fetch_live_chain(*, ticker, expiration, right, strike):
         from api.services.options_data import fetch_option_chain_live_first
 
         service = _get_options_service()
-        conn = service._ensure_connection() if hasattr(service, "_ensure_connection") else None
+        conn = service.ensure_connection() if hasattr(service, "ensure_connection") else None
         if conn is None:
             return {"source": None, "option": None, "error": "OpenD unavailable"}
         config = service.config if hasattr(service, "config") else {}

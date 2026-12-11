@@ -222,7 +222,7 @@ class WheelRunner:
                 )
             )
             env = str(self._config.get("portfolio_env", "SIMULATE")).strip().upper()
-            conn = self._options_service._ensure_connection()
+            conn = self._options_service.ensure_connection()
             if conn is None:
                 raise RuntimeError("Moomoo OpenD connection unavailable")
 
@@ -359,7 +359,7 @@ class WheelRunner:
 
     def _read_broker_portfolio_context(self):
         """Read the broker portfolio for a refresh; a failed read aborts it so nothing is published."""
-        portfolio_context = self._options_service._get_portfolio_context(refresh=True)
+        portfolio_context = self._options_service.get_portfolio_context(refresh=True)
         portfolio_error = portfolio_context.get("portfolio_error")
         if portfolio_error:
             raise RuntimeError(f"Broker portfolio unavailable: {portfolio_error}")

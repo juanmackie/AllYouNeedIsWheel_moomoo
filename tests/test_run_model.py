@@ -98,7 +98,7 @@ class TestBackgroundRefreshAttemptIdentity(unittest.TestCase):
     def test_worker_continues_the_synchronously_queued_attempt_once(self):
         db = MagicMock()
         options_service = MagicMock()
-        options_service._ensure_connection.return_value = None
+        options_service.ensure_connection.return_value = None
         runner = WheelRunner(db, options_service, {"portfolio_env": "SIMULATE", "account_id": ""})
 
         with patch("core.wheel_runner.threading.Thread") as thread_factory:
@@ -273,8 +273,8 @@ class TestRunnerFailurePreservesLastSnapshot(unittest.TestCase):
 
         conn = MagicMock()
         conn._get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
-        service._ensure_connection.return_value = conn
-        service._get_portfolio_context.return_value = {}
+        service.ensure_connection.return_value = conn
+        service.get_portfolio_context.return_value = {}
 
         engine = MagicMock()
         engine.get_top_recommendations.return_value = {
@@ -303,8 +303,8 @@ class TestRunnerBrokerPortfolioReadFailure(unittest.TestCase):
 
         conn = MagicMock()
         conn._get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
-        service._ensure_connection.return_value = conn
-        service._get_portfolio_context.return_value = {
+        service.ensure_connection.return_value = conn
+        service.get_portfolio_context.return_value = {
             "portfolio_error": "Failed to load portfolio",
             "account_value": 0.0,
             "positions": {},
@@ -368,8 +368,8 @@ class TestRunnerEventRefreshDoesNotBlockScan(unittest.TestCase):
         options_service = MagicMock()
         conn = MagicMock()
         conn._get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
-        options_service._ensure_connection.return_value = conn
-        options_service._get_portfolio_context.return_value = {
+        options_service.ensure_connection.return_value = conn
+        options_service.get_portfolio_context.return_value = {
             "positions": {"AAPL": {"position": 100, "avg_cost": 100}},
             "short_calls": {},
             "short_puts": {},
@@ -905,13 +905,13 @@ class TestRunnerPublishesOneCaptureWithEvidence(unittest.TestCase):
         service = MagicMock()
         conn = MagicMock()
         conn._get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
-        service._ensure_connection.return_value = conn
+        service.ensure_connection.return_value = conn
         captured = {
             "positions": {},
             "cash_balance": 0.0,
             "fetched_at": "2026-01-01T00:00:00+00:00",
         }
-        service._get_portfolio_context.return_value = captured
+        service.get_portfolio_context.return_value = captured
         engine = MagicMock()
         engine.get_top_recommendations.return_value = {
             "generated_at": "2026-01-01T00:00:05+00:00",
@@ -937,7 +937,7 @@ class TestRunnerPublishesOneCaptureWithEvidence(unittest.TestCase):
 
         self.assertIs(engine.get_top_recommendations.call_args.kwargs["portfolio_context"], captured)
         # The broker book was read exactly once for the whole run.
-        self.assertEqual(runner._options_service._get_portfolio_context.call_count, 1)
+        self.assertEqual(runner._options_service.get_portfolio_context.call_count, 1)
 
     def test_published_snapshot_names_its_observation_and_policy(self):
         runner, db, engine, captured = self._runner()

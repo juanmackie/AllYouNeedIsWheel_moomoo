@@ -389,6 +389,12 @@ class StubOptionsService:
             self.connection = FakeConn()
         return self.connection
 
+    def ensure_connection(self):
+        return self._ensure_connection()
+
+    def get_portfolio_context(self, refresh=True):
+        return self._get_portfolio_context(refresh=refresh)
+
     def _get_portfolio_context(self, refresh=True):
         return {
             "account_value": 100000.0,

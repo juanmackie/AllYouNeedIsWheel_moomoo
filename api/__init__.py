@@ -480,7 +480,7 @@ def _register_services():
             # (query-only, idempotent). Expiry inference and premium-adjusted
             # basis remain gated by G1 (docs/broker-history-capability.md).
             result = refresh_fill_evidence(
-                options_service._ensure_connection(),
+                options_service.ensure_connection(),
                 database,
                 history_start=config.get("broker_history_start"),
             )
@@ -538,7 +538,7 @@ def _register_services():
 
         options_service = get_service("options")
         return StrategyLabService(
-            connection_provider=options_service._ensure_connection,
+            connection_provider=options_service.ensure_connection,
             watchlist_provider=options_service.watchlist_manager,
             database=current_app.config.get("database"),
         )
@@ -556,7 +556,7 @@ def _register_services():
             options = get_service("options")
             if options is None:
                 return None
-            return options._ensure_connection()
+            return options.ensure_connection()
 
         return OutcomeService(db, connection_provider=_connected_broker_connection)
 
