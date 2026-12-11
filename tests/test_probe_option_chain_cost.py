@@ -10,7 +10,7 @@ from tools.probe_option_chain_cost import measure, probe
 
 def _connection(contract_count=400):
     conn = Mock()
-    conn._format_symbol.side_effect = lambda symbol: f"US.{symbol}"
+    conn.format_symbol.side_effect = lambda symbol: f"US.{symbol}"
     conn._option_chain_rate_limiter.get_stats.return_value = {"api_calls_count": 2}
     conn.quote_ctx.get_option_chain.return_value = (
         0,

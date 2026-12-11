@@ -59,7 +59,7 @@ class TestRecommendationEngine(unittest.TestCase):
 
         self.mock_conn = MagicMock()
         self.mock_conn._quote_cache = OptionChainCache()
-        self.mock_conn._format_symbol.side_effect = format_symbol
+        self.mock_conn.format_symbol.side_effect = format_symbol
         self.mock_conn._option_chain_rate_limiter.get_stats.return_value = {"api_calls_count": 0}
         self.mock_conn.get_option_contracts.return_value = []
         self.mock_conn.get_option_quotes.return_value = {}
@@ -1113,7 +1113,7 @@ class TestRecommendationEngineSignals(unittest.TestCase):
 
         self.mock_conn = MagicMock()
         self.mock_conn._quote_cache = OptionChainCache()
-        self.mock_conn._format_symbol.side_effect = format_symbol
+        self.mock_conn.format_symbol.side_effect = format_symbol
         self.mock_conn._option_chain_rate_limiter.get_stats.return_value = {"api_calls_count": 0}
         self.mock_conn.get_option_contracts.return_value = []
         self.mock_conn.get_option_quotes.return_value = {}
@@ -1892,7 +1892,7 @@ class TestRecommendationEngineDedup(unittest.TestCase):
 
         self.mock_conn = MagicMock()
         self.mock_conn._quote_cache = OptionChainCache()
-        self.mock_conn._format_symbol.side_effect = format_symbol
+        self.mock_conn.format_symbol.side_effect = format_symbol
         self.mock_conn._option_chain_rate_limiter.get_stats.return_value = {"api_calls_count": 0}
         self.mock_conn.get_option_contracts.return_value = []
         self.mock_conn.get_option_quotes.return_value = {}
@@ -2083,7 +2083,7 @@ class TestRecommendationEngineCashFields(unittest.TestCase):
 
         self.mock_conn = MagicMock()
         self.mock_conn._quote_cache = OptionChainCache()
-        self.mock_conn._format_symbol.side_effect = format_symbol
+        self.mock_conn.format_symbol.side_effect = format_symbol
         self.mock_conn._option_chain_rate_limiter.get_stats.return_value = {"api_calls_count": 0}
         self.mock_conn.get_option_contracts.return_value = []
         self.mock_conn.get_option_quotes.return_value = {}
@@ -2165,7 +2165,7 @@ class TestRecommendationEngineSignalFields(unittest.TestCase):
 
         self.mock_conn = MagicMock()
         self.mock_conn._quote_cache = OptionChainCache()
-        self.mock_conn._format_symbol.side_effect = format_symbol
+        self.mock_conn.format_symbol.side_effect = format_symbol
         self.mock_conn._option_chain_rate_limiter.get_stats.return_value = {"api_calls_count": 0}
         self.mock_conn.get_option_contracts.return_value = []
         self.mock_conn.get_option_quotes.return_value = {}
@@ -2785,7 +2785,7 @@ class TestRecommendationNonDuplication(unittest.TestCase):
 
         self.mock_conn = MagicMock()
         self.mock_conn._quote_cache = OptionChainCache()
-        self.mock_conn._format_symbol.side_effect = format_symbol
+        self.mock_conn.format_symbol.side_effect = format_symbol
         self.mock_conn._option_chain_rate_limiter.get_stats.return_value = {"api_calls_count": 0}
         self.mock_conn.get_option_contracts.return_value = []
         self.mock_conn.get_option_quotes.return_value = {}

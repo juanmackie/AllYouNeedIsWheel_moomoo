@@ -540,7 +540,7 @@ class RecommendationEngine:
         for ticker in tickers:
             if ticker in discovered:
                 continue
-            broker_reason = broker_errors.get(conn._format_symbol(ticker)) if isinstance(broker_errors, dict) else None
+            broker_reason = broker_errors.get(conn.format_symbol(ticker)) if isinstance(broker_errors, dict) else None
             attempts = "2 attempts" if ticker in retried else "1 attempt"
             detail = f": {str(broker_reason)[:200]}" if broker_reason else ""
             failures[ticker] = f"Contract discovery failed ({attempts}){detail}"

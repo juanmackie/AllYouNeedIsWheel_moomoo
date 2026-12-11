@@ -509,7 +509,7 @@ class MoomooConnection:
             else None,
         }
 
-    def _format_symbol(self, symbol):
+    def format_symbol(self, symbol):
         return format_symbol(symbol)
 
     def _get_cached_stock_price(self, symbol):
@@ -519,7 +519,7 @@ class MoomooConnection:
         self._ticker_cache.cache_price(symbol, price)
 
     def get_option_expiration_dates(self, symbol):
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         request_key = f"option_expirations:{symbol}"
 
         cached_result = self._quote_cache.get_option_expirations(symbol)
@@ -550,7 +550,7 @@ class MoomooConnection:
             return result
 
     def get_stock_price(self, symbol):
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         request_key = f"stock_price:{symbol}"
 
         cached_price = self._get_cached_stock_price(symbol)
@@ -597,7 +597,7 @@ class MoomooConnection:
         for symbol in symbols or []:
             if not isinstance(symbol, str) or not symbol.strip():
                 continue
-            code = self._format_symbol(symbol.strip())
+            code = self.format_symbol(symbol.strip())
             if code not in seen:
                 seen.add(code)
                 requested.append(code)
@@ -666,7 +666,7 @@ class MoomooConnection:
     def get_market_snapshot(self, symbols):
         if isinstance(symbols, str):
             symbols = [symbols]
-        symbols = [self._format_symbol(symbol) for symbol in (symbols or []) if symbol]
+        symbols = [self.format_symbol(symbol) for symbol in (symbols or []) if symbol]
         if not symbols:
             return RET_ERROR, None
         try:
@@ -679,7 +679,7 @@ class MoomooConnection:
             return RET_ERROR, None
 
     def get_capital_distribution(self, symbol):
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         try:
             self._rate_limiter.check_rate_limit()
             if not self._ensure_quote_context():
@@ -690,7 +690,7 @@ class MoomooConnection:
             return RET_ERROR, None
 
     def get_capital_flow(self, symbol, period_type=None, start=None, end=None):
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         try:
             self._rate_limiter.check_rate_limit()
             if not self._ensure_quote_context():
@@ -703,7 +703,7 @@ class MoomooConnection:
             return RET_ERROR, None
 
     def get_broker_queue(self, symbol):
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         try:
             self._rate_limiter.check_rate_limit()
             if not self._ensure_quote_context():
@@ -726,7 +726,7 @@ class MoomooConnection:
         extended_time=False,
         session=None,
     ):
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         try:
             self._rate_limiter.check_rate_limit()
             if not self._ensure_quote_context():
@@ -753,7 +753,7 @@ class MoomooConnection:
             return RET_ERROR, None, None
 
     def get_cur_kline(self, symbol, num, ktype=None, autype=None):
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         try:
             self._rate_limiter.check_rate_limit()
             if not self._ensure_quote_context():
@@ -769,7 +769,7 @@ class MoomooConnection:
             return RET_ERROR, None
 
     def get_owner_plate(self, symbol):
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         try:
             self._rate_limiter.check_rate_limit()
             if not self._ensure_quote_context():
@@ -784,7 +784,7 @@ class MoomooConnection:
         first, last = date.fromisoformat(start_date), date.fromisoformat(end_date)
         if not 0 <= (last - first).days <= 29:
             raise ValueError("Contract discovery requires an inclusive window of at most 30 days")
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         if not self._ensure_quote_context():
             self._contract_discovery_errors[symbol] = "OpenD quote connection unavailable"
             return None
@@ -873,7 +873,7 @@ class MoomooConnection:
     ):
         if data_filter is not None:
             return self._get_filtered_option_chain(symbol, expiration, right, target_strike, data_filter, force_refresh)
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         if not force_refresh:
             cached = self._quote_cache.get_option_chain(symbol, expiration, right)
             if cached is not None:
@@ -910,7 +910,7 @@ class MoomooConnection:
     def _get_filtered_option_chain(
         self, symbol, expiration=None, right="C", target_strike=None, data_filter=None, force_refresh=False
     ):
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         cache_key = f"{symbol}_{expiration}_{right}"
         request_key = f"option_chain:{cache_key}"
 
@@ -1278,7 +1278,7 @@ class MoomooConnection:
 
     def get_security_types(self, symbols):
         """Return broker-verified underlying types for symbols in one snapshot."""
-        requested = [self._format_symbol(symbol) for symbol in (symbols or []) if symbol]
+        requested = [self.format_symbol(symbol) for symbol in (symbols or []) if symbol]
         if not requested:
             return {}
         try:
@@ -1299,7 +1299,7 @@ class MoomooConnection:
 
     def get_security_type(self, symbol):
         """Return one broker-verified underlying type."""
-        normalized = self._format_symbol(symbol).split(".")[-1]
+        normalized = self.format_symbol(symbol).split(".")[-1]
         return self.get_security_types([symbol]).get(normalized, "stock")
 
     def query_subscription(self, is_all_conn=True):
@@ -1364,7 +1364,7 @@ class MoomooConnection:
             }
 
     def create_option_contract(self, symbol, expiry, strike, option_type):
-        symbol = self._format_symbol(symbol)
+        symbol = self.format_symbol(symbol)
         opt_type = OptionType.CALL if option_type.upper() in ["C", "CALL"] else OptionType.PUT
 
         moomoo_expiry = f"{expiry[0:4]}-{expiry[4:6]}-{expiry[6:8]}" if len(expiry) == 8 else expiry

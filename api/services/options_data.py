@@ -21,7 +21,7 @@ logger = logging.getLogger("api.services.options_data")
 
 def get_contract_directory(conn, db, symbol, start, end, *, discover=True):
     """Read through today's directory; only services persist broker metadata."""
-    code = conn._format_symbol(symbol)
+    code = conn.format_symbol(symbol)
     market_date = market_now().date().isoformat()
     contracts = {}
     for first, last in contract_windows(start, end):

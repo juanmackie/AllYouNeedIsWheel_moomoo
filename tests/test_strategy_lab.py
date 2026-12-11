@@ -368,7 +368,7 @@ class FakeConn:
         self.quotes_ok = quotes_ok
         self.calls = []
 
-    def _format_symbol(self, symbol):
+    def format_symbol(self, symbol):
         return symbol if str(symbol).startswith("US.") else f"US.{symbol}"
 
     def get_price_snapshot(self, tickers):

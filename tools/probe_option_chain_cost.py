@@ -53,7 +53,7 @@ def measure(conn, symbols, start, end):
     codes = []
     discovery_ok = True
     for symbol in symbols:
-        code = conn._format_symbol(symbol)
+        code = conn.format_symbol(symbol)
         entry = {"symbol": code}
         conn._acquire_option_chain_gate(f"probe_contracts:{code}:{start}:{end}")
         try:

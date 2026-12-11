@@ -464,15 +464,15 @@ class TestMoomooConnectionMethods(unittest.TestCase):
         mock_quote.close.assert_called_once()
         mock_trd.close.assert_called_once()
 
-    def test_format_symbol_no_prefix(self):
-        """Test _format_symbol adds US. prefix"""
+    def testformat_symbol_no_prefix(self):
+        """Test format_symbol adds US. prefix"""
         conn = MoomooConnection()
-        self.assertEqual(conn._format_symbol("AAPL"), "US.AAPL")
+        self.assertEqual(conn.format_symbol("AAPL"), "US.AAPL")
 
-    def test_format_symbol_with_prefix(self):
-        """Test _format_symbol doesn't duplicate prefix"""
+    def testformat_symbol_with_prefix(self):
+        """Test format_symbol doesn't duplicate prefix"""
         conn = MoomooConnection()
-        self.assertEqual(conn._format_symbol("US.AAPL"), "US.AAPL")
+        self.assertEqual(conn.format_symbol("US.AAPL"), "US.AAPL")
 
     def test_get_connection_info(self):
         """Test get_connection_info returns expected keys"""

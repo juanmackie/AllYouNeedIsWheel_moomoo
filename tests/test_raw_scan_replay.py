@@ -76,7 +76,7 @@ class _PresetSettingsDatabase:
 def _build_connection(scenario):
     conn = MagicMock()
     conn._quote_cache = OptionChainCache()
-    conn._format_symbol.side_effect = lambda symbol: symbol if str(symbol).startswith("US.") else f"US.{symbol}"
+    conn.format_symbol.side_effect = lambda symbol: symbol if str(symbol).startswith("US.") else f"US.{symbol}"
     conn._option_chain_rate_limiter.get_stats.return_value = {"api_calls_count": 0}
     conn.get_price_snapshot.return_value = scenario["prices"]
     conn.get_security_types.return_value = {}
