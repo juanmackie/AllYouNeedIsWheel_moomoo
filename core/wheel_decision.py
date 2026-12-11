@@ -195,6 +195,16 @@ class WheelDecision:
         return asdict(self)
 
 
+def _iv_status_warnings(decision, iv_status_str: str) -> list[str]:
+    """Warning line for the IV-rank tier (single wording for put/call builders)."""
+    text = {
+        "extreme_low": f"IV extremely low ({decision.iv_rank:.0f}%) - poor risk/reward",
+        "low": f"IV below average ({decision.iv_rank:.0f}%)",
+        "extreme_high": f"IV extremely high ({decision.iv_rank:.0f}%) - excellent premium",
+    }.get(iv_status_str)
+    return [text] if text else []
+
+
 def _create_failed_decision(
     ticker: str,
     option_type: str,
@@ -615,12 +625,7 @@ def score_contract(
             decision.warnings.append("Below ideal open interest")
         if decision.covered_call_intent == "repair":
             decision.warnings.append("Assignment would realize a loss against adjusted basis")
-        if iv_status_str == "extreme_low":
-            decision.warnings.append(f"IV extremely low ({decision.iv_rank:.0f}%) - poor risk/reward")
-        elif iv_status_str == "low":
-            decision.warnings.append(f"IV below average ({decision.iv_rank:.0f}%)")
-        elif iv_status_str == "extreme_high":
-            decision.warnings.append(f"IV extremely high ({decision.iv_rank:.0f}%) - excellent premium")
+        decision.warnings.extend(_iv_status_warnings(decision, iv_status_str))
         if earnings_info.get("warning_level") == "today":
             decision.warnings.append("EARNINGS TODAY - extreme risk")
         elif earnings_info.get("warning_level") == "very_soon":
@@ -727,12 +732,7 @@ def score_contract(
             decision.warnings.append(
                 f"Cash required (${cash_required:.0f}) exceeds CSP cash available (${cash_available_for_csp:.0f})"
             )
-        if iv_status_str == "extreme_low":
-            decision.warnings.append(f"IV extremely low ({decision.iv_rank:.0f}%) - poor risk/reward")
-        elif iv_status_str == "low":
-            decision.warnings.append(f"IV below average ({decision.iv_rank:.0f}%)")
-        elif iv_status_str == "extreme_high":
-            decision.warnings.append(f"IV extremely high ({decision.iv_rank:.0f}%) - excellent premium")
+        decision.warnings.extend(_iv_status_warnings(decision, iv_status_str))
         if earnings_info.get("warning_level") == "today":
             decision.warnings.append("EARNINGS TODAY - extreme risk")
         elif earnings_info.get("warning_level") == "very_soon":
