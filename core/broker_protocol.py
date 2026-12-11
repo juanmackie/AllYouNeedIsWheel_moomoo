@@ -10,17 +10,13 @@ Enforcement is structural, not configuration-based:
 
 1. `MoomooConnection(readonly=False)` raises ``ValueError``; there is no
    supported "live/execution" configuration.
-2. The application broker interface (``BrokerQuerySurface``) exposes query
-   methods only.
-3. ``tests/test_query_only_broker.py`` drives the connection through a
+2. ``tests/test_query_only_broker.py`` drives the connection through a
    guarded fake SDK context that fails if any forbidden member is accessed.
-4. ``tests/test_no_execution_surface.py`` runs an AST/repository scan over
+3. ``tests/test_no_execution_surface.py`` runs an AST/repository scan over
    the runtime source proving no forbidden member is ever called or imported.
 """
 
 from __future__ import annotations
-
-from typing import Any, Protocol, runtime_checkable
 
 # SDK trade members that would grant order/unlock capability. Presence of any
 # of these names in runtime code (outside tests) is a hard violation.
@@ -65,40 +61,3 @@ QUERY_SDK_MEMBERS: tuple[str, ...] = (
     "get_financials_earnings_price_move",
     "close",
 )
-
-
-@runtime_checkable
-class BrokerQuerySurface(Protocol):
-    """The complete application-level broker surface: queries only.
-
-    Implementations (``core.connection_manager.MoomooConnection``) must never
-    expose unlock/order/cancel/modify members.
-    """
-
-    def connect(self) -> bool: ...
-
-    def get_connection_info(self) -> dict[str, Any]: ...
-
-    def get_stock_price(self, symbol: str) -> float | None: ...
-
-    def get_option_expiration_dates(self, symbol: str) -> list[Any]: ...
-
-    def get_option_chain(
-        self, symbol: str, expiration=None, right="C", target_strike=None, data_filter=None
-    ) -> Any: ...
-
-    def get_option_contracts(self, symbol: str, start_date: str, end_date: str) -> list[dict] | None: ...
-
-    def get_option_quotes(self, codes: list[str]) -> dict[str, dict]: ...
-
-    def get_portfolio(self) -> dict[str, Any] | None: ...
-
-    def get_history_deals(self, start="", end="") -> list[dict[str, Any]] | None: ...
-
-    def get_order_fees(self, order_ids) -> list[dict[str, Any]] | None: ...
-
-    def get_cash_flow(self, clearing_date: str) -> list[dict[str, Any]] | None: ...
-
-    def get_user_security_group(self, group_type=None) -> Any: ...
-
-    def get_market_snapshot(self, symbols) -> Any: ...
