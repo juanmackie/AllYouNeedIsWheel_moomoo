@@ -115,7 +115,7 @@ def resolve_account(conn, config: dict) -> str:
     """
     env = str(config.get("portfolio_env", "SIMULATE")).strip().upper()
     configured = str(config.get("account_id", "") or "").strip()
-    accounts = conn._get_available_accounts(refresh=True) or []
+    accounts = conn.get_available_accounts(refresh=True) or []
 
     from moomoo import TrdEnv
 

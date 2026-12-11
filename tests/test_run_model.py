@@ -143,7 +143,7 @@ class TestOpaqueIdentity(unittest.TestCase):
 class TestAccountResolution(unittest.TestCase):
     def _conn(self, accounts):
         conn = MagicMock()
-        conn._get_available_accounts.return_value = accounts
+        conn.get_available_accounts.return_value = accounts
         return conn
 
     def _acc(self, acc_id, trd_env):
@@ -272,7 +272,7 @@ class TestRunnerFailurePreservesLastSnapshot(unittest.TestCase):
         runner = WheelRunner(db, service, {"portfolio_env": "SIMULATE", "account_id": ""}, max_tradeable_age_sec=120)
 
         conn = MagicMock()
-        conn._get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
+        conn.get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
         service.ensure_connection.return_value = conn
         service.get_portfolio_context.return_value = {}
 
@@ -302,7 +302,7 @@ class TestRunnerBrokerPortfolioReadFailure(unittest.TestCase):
         runner = WheelRunner(db, service, {"portfolio_env": "SIMULATE", "account_id": ""}, max_tradeable_age_sec=120)
 
         conn = MagicMock()
-        conn._get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
+        conn.get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
         service.ensure_connection.return_value = conn
         service.get_portfolio_context.return_value = {
             "portfolio_error": "Failed to load portfolio",
@@ -367,7 +367,7 @@ class TestRunnerEventRefreshDoesNotBlockScan(unittest.TestCase):
         db.save_portfolio_transition.return_value = True
         options_service = MagicMock()
         conn = MagicMock()
-        conn._get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
+        conn.get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
         options_service.ensure_connection.return_value = conn
         options_service.get_portfolio_context.return_value = {
             "positions": {"AAPL": {"position": 100, "avg_cost": 100}},
@@ -904,7 +904,7 @@ class TestRunnerPublishesOneCaptureWithEvidence(unittest.TestCase):
         db = MagicMock()
         service = MagicMock()
         conn = MagicMock()
-        conn._get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
+        conn.get_available_accounts.return_value = [{"acc_id": "P1", "trd_env": "SIMULATE"}]
         service.ensure_connection.return_value = conn
         captured = {
             "positions": {},

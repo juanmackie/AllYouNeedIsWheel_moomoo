@@ -313,7 +313,7 @@ class MoomooConnection:
             )
         return wait_time
 
-    def _get_available_accounts(self, refresh=False):
+    def get_available_accounts(self, refresh=False):
         if self.trd_ctx is None:
             return []
         if self._account_cache is not None and not refresh:
@@ -344,13 +344,13 @@ class MoomooConnection:
     def _find_account_by_id(self, account_id):
         if not account_id:
             return None
-        for account in self._get_available_accounts():
+        for account in self.get_available_accounts():
             if account.get("acc_id") == str(account_id):
                 return account
         return None
 
     def _find_account_by_env(self, trd_env):
-        for account in self._get_available_accounts():
+        for account in self.get_available_accounts():
             if account.get("trd_env") == trd_env:
                 return account
         return None
@@ -388,7 +388,7 @@ class MoomooConnection:
         details = str(data)
         env_label = _env_name(trd_env)
         account_label = f" account {account_id}" if account_id else " account"
-        available_accounts = self._get_available_accounts()
+        available_accounts = self.get_available_accounts()
         available_accounts_text = ", ".join(
             f"{account.get('acc_id')} ({_env_name(account.get('trd_env'))})"
             for account in available_accounts

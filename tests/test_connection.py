@@ -1320,7 +1320,7 @@ class TestMoomooConnectionAccountResolution(unittest.TestCase):
     def test_resolve_portfolio_account_reports_cold_context(self):
         """A never-connected context must not look like a missing account.
 
-        ``_get_available_accounts()`` returns [] when ``trd_ctx`` is None, so the
+        ``get_available_accounts()`` returns [] when ``trd_ctx`` is None, so the
         REAL branch used to claim the configured account was absent from OpenD
         even though the broker had never been asked.
         """

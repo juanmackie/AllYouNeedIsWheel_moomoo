@@ -132,7 +132,7 @@ class FakeConn:
 
         self._accounts = [{"acc_id": "90001", "trd_env": TrdEnv.SIMULATE}]
 
-    def _get_available_accounts(self, refresh=False):
+    def get_available_accounts(self, refresh=False):
         return list(self._accounts)
 
     def get_connection_info(self):
