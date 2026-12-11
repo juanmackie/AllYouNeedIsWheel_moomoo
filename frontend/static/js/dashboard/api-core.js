@@ -35,7 +35,7 @@ export async function readJsonSafely(response) {
 }
 
 export function isOpenDUnavailable(payload) {
-    return payload && ['opend_unavailable', 'opend_login_required', 'real_account_unavailable'].includes(payload.error_code);
+    return payload && ['opend_unavailable', 'real_account_unavailable'].includes(payload.error_code);
 }
 
 export function setConnectionStatusFromPayload(payload) {

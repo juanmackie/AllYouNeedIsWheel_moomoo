@@ -149,11 +149,7 @@ function updateDataStatusIndicator(isFrozen) {
     if (opendStatus && opendStatus.status && opendStatus.status !== 'connected') {
         dataStatusIndicator.setAttribute('title', opendStatus.message || 'OpenD is unavailable');
 
-        if (opendStatus.status === 'login_required') {
-            dataStatusIndicator.className = 'badge bg-warning text-dark';
-            dataStatusIndicator.textContent = 'LOGIN REQUIRED';
-            dataStatusIcon.className = 'bi bi-person-lock';
-        } else if (opendStatus.status === 'unavailable') {
+        if (opendStatus.status === 'unavailable') {
             dataStatusIndicator.className = 'badge bg-danger';
             dataStatusIndicator.textContent = 'OPEN OPEND';
             dataStatusIcon.className = 'bi bi-plug';

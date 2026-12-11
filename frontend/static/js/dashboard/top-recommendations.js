@@ -987,33 +987,16 @@ function showError(message) {
  * Update last updated timestamp
  * @param {string} timestamp - ISO timestamp
  */
-function updateTimestamp(timestamp, cacheInfo = null) {
+function updateTimestamp(timestamp) {
     if (!lastUpdatedEl) return;
     
     if (timestamp) {
         const date = new Date(timestamp);
         const timeStr = date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
         
-        let cacheIndicator = '';
-        if (cacheInfo) {
-            const ageMinutes = Math.floor(cacheInfo.age / 60);
-            if (cacheInfo.status === 'HIT' && ageMinutes > 0) {
-                cacheIndicator = ` (cached ${ageMinutes}m ago)`;
-            } else if (cacheInfo.status === 'STALE') {
-                cacheIndicator = ` (refreshing...)`;
-            } else if (cacheInfo.status === 'STALE_FALLBACK') {
-                cacheIndicator = ` (stale - refresh failed)`;
-            }
-        }
-        
-        lastUpdatedEl.textContent = `Updated: ${timeStr}${cacheIndicator}`;
+        lastUpdatedEl.textContent = `Updated: ${timeStr}`;
         lastUpdatedEl.classList.remove('d-none');
-        
-        if (cacheInfo && (cacheInfo.status === 'STALE' || cacheInfo.status === 'STALE_FALLBACK')) {
-            lastUpdatedEl.classList.add('text-warning');
-        } else {
-            lastUpdatedEl.classList.remove('text-warning');
-        }
+        lastUpdatedEl.classList.remove('text-warning');
     } else {
         lastUpdatedEl.classList.add('d-none');
     }
@@ -1502,9 +1485,8 @@ function showMarketStateBadge(freshness) {
  * Render the unified signal payload.
  * @param {Object} result - Full API response with signals
  * @param {string} timestamp - Generation timestamp
- * @param {Object|null} cacheInfo - Cache metadata
  */
-function renderRecommendations(result, timestamp, cacheInfo = null) {
+function renderRecommendations(result, timestamp) {
     if (!container) return;
     signalsData = result;
 
@@ -1536,7 +1518,7 @@ function renderRecommendations(result, timestamp, cacheInfo = null) {
         || (Array.isArray(result?.cc_decisions) && result.cc_decisions.length > 0);
     if (hasSignals) {
         showContent();
-        updateTimestamp(timestamp, cacheInfo);
+        updateTimestamp(timestamp);
     } else {
         showEmpty(result);
         updateTimestamp(null);
@@ -1589,7 +1571,7 @@ export async function loadTopRecommendations(manualRefresh = false) {
 
         if (result.error) {
             if (result.generating) showGenerating();
-            else if (['opend_unavailable', 'opend_login_required', 'real_account_unavailable'].includes(result.error_code)) {
+            else if (['opend_unavailable', 'real_account_unavailable'].includes(result.error_code)) {
                 showError('OpenD unavailable — login required to view wheel signals.');
             } else showError(result.error);
             return;
@@ -1626,13 +1608,13 @@ export async function loadTopRecommendations(manualRefresh = false) {
                 () => loadTopRecommendations()
             );
             if (contentEl) contentEl.classList.add('d-none');
-            updateTimestamp(result.generated_at, null);
+            updateTimestamp(result.generated_at);
             return;
         }
         
         signalsData = result;
         
-        renderRecommendations(result, result.generated_at, null);
+        renderRecommendations(result, result.generated_at);
         
     } catch (error) {
         console.error('Error loading top recommendations:', error);

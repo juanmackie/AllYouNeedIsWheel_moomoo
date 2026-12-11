@@ -46,9 +46,6 @@ function updateOpenDStatusBanner(status) {
     if (status.status === 'unavailable') {
         tone = 'danger';
         heading = 'OpenD is not running';
-    } else if (status.status === 'login_required') {
-        tone = 'warning';
-        heading = 'OpenD login required';
     } else if (status.status === 'real_account_unavailable') {
         tone = 'warning';
         heading = 'Real account unavailable in OpenD';

@@ -347,30 +347,6 @@ describe('top-recommendations OpenD-unavailable state', () => {
     expect(errorCall[1]).toContain('OpenD unavailable');
   });
 
-  it('shows broker-unavailable message when response has error_code opend_login_required', async () => {
-    const { loadTopRecommendations } = await import(
-      '../../frontend/static/js/dashboard/top-recommendations.js'
-    );
-
-    const { fetchRunState } = await import(
-      '../../frontend/static/js/dashboard/api-run.js'
-    );
-
-    fetchRunState.mockResolvedValue({
-      signals: [],
-      count: 0,
-      error: 'Login required',
-      error_code: 'opend_login_required',
-    });
-
-    await loadTopRecommendations(true);
-    await vi.dynamicImportSettled?.();
-    await new Promise(r => setTimeout(r, 50));
-
-    const errorCall = StateModel.showError.mock.calls.find(c => c[0] === 'top-recommendations-state');
-    expect(errorCall).toBeDefined();
-    expect(errorCall[1]).toContain('OpenD unavailable');
-  });
 });
 
 describe('top-recommendations generating state', () => {

@@ -228,9 +228,8 @@ def opend_unavailable_response(probe_result):
     Returns:
         Flask response tuple (Response, 503).
     """
-    status = probe_result.get("status", "unavailable")
     message = probe_result.get("message", "OpenD is unavailable.")
-    error_code = "opend_login_required" if status == "login_required" else "opend_unavailable"
+    error_code = "opend_unavailable"
     return error_response(
         message,
         status_code=503,
