@@ -24,6 +24,17 @@ from copy import deepcopy
 
 import core.moomoo_sdk_log  # noqa: F401 - prepares the SDK log dir before moomoo imports
 from core.run_model import (
+    ATTEMPT_ACTIVE_STATES,
+    ATTEMPT_FAILED,
+    ATTEMPT_QUEUED,
+    ATTEMPT_REFRESHING,
+    ATTEMPT_STAGE_ACCOUNT,
+    ATTEMPT_STAGE_IDLE,
+    ATTEMPT_STAGE_PORTFOLIO,
+    ATTEMPT_STAGE_PUBLISH,
+    ATTEMPT_STAGE_ROLL,
+    ATTEMPT_STAGE_SCAN,
+    ATTEMPT_SUCCEEDED,
     RefreshAttempt,
     RunMetadata,
     WheelRunSnapshot,
@@ -53,15 +64,15 @@ def recover_interrupted_refresh(db) -> bool:
 
     try:
         latest = db.get_latest_attempt()
-        if not latest or latest.get("state") not in ("queued", "refreshing"):
+        if not latest or latest.get("state") not in ATTEMPT_ACTIVE_STATES:
             return False
 
         finished_at = utc_now_iso()
         attempt = RefreshAttempt(
             attempt_id=str(latest.get("attempt_id") or ""),
             run_id=None,
-            state="failed",
-            stage=str(latest.get("stage") or "scan"),
+            state=ATTEMPT_FAILED,
+            stage=str(latest.get("stage") or ATTEMPT_STAGE_SCAN),
             progress=float(latest.get("progress") or 0.0),
             started_at=latest.get("started_at"),
             finished_at=finished_at,
@@ -187,7 +198,7 @@ class WheelRunner:
 
     def queue_refresh_attempt(self) -> RefreshAttempt:
         """Persist and return the identity for a refresh before its worker starts."""
-        attempt = RefreshAttempt(attempt_id=uuid.uuid4().hex[:16], run_id=None, state="queued")
+        attempt = RefreshAttempt(attempt_id=uuid.uuid4().hex[:16], run_id=None, state=ATTEMPT_QUEUED)
         self._persist_attempt(attempt)
         return attempt
 
@@ -197,15 +208,15 @@ class WheelRunner:
         attempt_id = attempt_id or uuid.uuid4().hex[:16]
         started = utc_now_iso()
         if not already_queued:
-            self._persist_attempt(RefreshAttempt(attempt_id=attempt_id, run_id=None, state="queued"))
+            self._persist_attempt(RefreshAttempt(attempt_id=attempt_id, run_id=None, state=ATTEMPT_QUEUED))
 
         try:
             self._persist_attempt(
                 RefreshAttempt(
                     attempt_id=attempt_id,
                     run_id=None,
-                    state="refreshing",
-                    stage="account",
+                    state=ATTEMPT_REFRESHING,
+                    stage=ATTEMPT_STAGE_ACCOUNT,
                     progress=0.05,
                     started_at=started,
                 )
@@ -227,8 +238,8 @@ class WheelRunner:
                 RefreshAttempt(
                     attempt_id=attempt_id,
                     run_id=None,
-                    state="refreshing",
-                    stage="portfolio",
+                    state=ATTEMPT_REFRESHING,
+                    stage=ATTEMPT_STAGE_PORTFOLIO,
                     progress=0.15,
                     started_at=started,
                 )
@@ -248,8 +259,8 @@ class WheelRunner:
                 RefreshAttempt(
                     attempt_id=attempt_id,
                     run_id=None,
-                    state="refreshing",
-                    stage="scan",
+                    state=ATTEMPT_REFRESHING,
+                    stage=ATTEMPT_STAGE_SCAN,
                     progress=0.35,
                     started_at=started,
                 )
@@ -260,7 +271,7 @@ class WheelRunner:
                     RefreshAttempt(
                         attempt_id=attempt_id,
                         run_id=None,
-                        state="refreshing",
+                        state=ATTEMPT_REFRESHING,
                         stage=stage,
                         progress=0.35 + 0.35 * completed / max(1, total),
                         started_at=started,
@@ -278,8 +289,8 @@ class WheelRunner:
                 RefreshAttempt(
                     attempt_id=attempt_id,
                     run_id=None,
-                    state="refreshing",
-                    stage="roll",
+                    state=ATTEMPT_REFRESHING,
+                    stage=ATTEMPT_STAGE_ROLL,
                     progress=0.9,
                     started_at=started,
                 )
@@ -320,8 +331,8 @@ class WheelRunner:
                 RefreshAttempt(
                     attempt_id=attempt_id,
                     run_id=snapshot.run.run_id,
-                    state="succeeded",
-                    stage="publish",
+                    state=ATTEMPT_SUCCEEDED,
+                    stage=ATTEMPT_STAGE_PUBLISH,
                     progress=1.0,
                     started_at=started,
                     finished_at=utc_now_iso(),
@@ -335,8 +346,8 @@ class WheelRunner:
                 RefreshAttempt(
                     attempt_id=attempt_id,
                     run_id=None,
-                    state="failed",
-                    stage="scan",
+                    state=ATTEMPT_FAILED,
+                    stage=ATTEMPT_STAGE_SCAN,
                     progress=0.0,
                     started_at=started,
                     finished_at=utc_now_iso(),
@@ -590,8 +601,8 @@ def start_background_refresh(runner: WheelRunner) -> RefreshAttempt | None:
                 RefreshAttempt(
                     attempt_id=attempt.attempt_id,
                     run_id=None,
-                    state="failed",
-                    stage="idle",
+                    state=ATTEMPT_FAILED,
+                    stage=ATTEMPT_STAGE_IDLE,
                     finished_at=failed_at,
                     latest_error="Could not start refresh worker.",
                     latest_failure_at=failed_at,

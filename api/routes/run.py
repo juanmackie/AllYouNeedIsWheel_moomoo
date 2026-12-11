@@ -17,8 +17,10 @@ from flask import Blueprint, jsonify, request
 
 from api.routes.utils import get_db as _get_db
 from core.run_model import (
+    MODE_LIVE,
     MODE_REVIEW_ONLY,
     MODE_STAGED,
+    SESSION_OPEN,
     SESSION_UNKNOWN,
     build_eligibility_view,
     fresh_quote_map,
@@ -572,7 +574,7 @@ def evaluate_copy_check(
         payload["contract"] = contract
         return payload
 
-    if session_state == "open":
+    if session_state == SESSION_OPEN:
         if coverage_truth != "complete":
             payload["mode"] = MODE_REVIEW_ONLY
             payload["reasons"] = list(coverage_reasons or ["coverage incomplete"])
@@ -616,7 +618,7 @@ def evaluate_copy_check(
                 payload["contract"] = contract
                 return payload
             contract = {**contract, **quote}
-        payload["mode"] = "live"
+        payload["mode"] = MODE_LIVE
         payload["contract"] = contract
         payload["reasons"] = []
         return payload

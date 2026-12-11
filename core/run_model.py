@@ -46,6 +46,35 @@ MODE_LIVE = "live"
 MODE_STAGED = "staged"
 MODE_REVIEW_ONLY = "review_only"
 
+# Refresh-attempt lifecycle, persisted in the ``refresh_attempts`` table and
+# read back as plain dicts. ``queued -> refreshing -> succeeded | failed``;
+# ``stage`` names the current step while refreshing. Values are plain strings
+# (the persisted/API contract); these constants are the single definition
+# producers should use instead of bare literals.
+ATTEMPT_QUEUED = "queued"
+ATTEMPT_REFRESHING = "refreshing"
+ATTEMPT_SUCCEEDED = "succeeded"
+ATTEMPT_FAILED = "failed"
+ATTEMPT_STATES = (ATTEMPT_QUEUED, ATTEMPT_REFRESHING, ATTEMPT_SUCCEEDED, ATTEMPT_FAILED)
+ATTEMPT_ACTIVE_STATES = (ATTEMPT_QUEUED, ATTEMPT_REFRESHING)
+
+ATTEMPT_STAGE_IDLE = "idle"
+ATTEMPT_STAGE_ACCOUNT = "account"
+ATTEMPT_STAGE_PORTFOLIO = "portfolio"
+ATTEMPT_STAGE_SCAN = "scan"
+ATTEMPT_STAGE_DISCOVER = "discover"
+ATTEMPT_STAGE_ROLL = "roll"
+ATTEMPT_STAGE_PUBLISH = "publish"
+ATTEMPT_STAGES = (
+    ATTEMPT_STAGE_IDLE,
+    ATTEMPT_STAGE_ACCOUNT,
+    ATTEMPT_STAGE_PORTFOLIO,
+    ATTEMPT_STAGE_SCAN,
+    ATTEMPT_STAGE_DISCOVER,
+    ATTEMPT_STAGE_ROLL,
+    ATTEMPT_STAGE_PUBLISH,
+)
+
 
 def _scheduled_market_open(now_et: datetime) -> bool:
     """US session by wall clock (Mon-Fri 9:30-16:00 ET); holidays not modeled."""
@@ -541,8 +570,8 @@ class WheelRunSnapshot:
 class RefreshAttempt:
     attempt_id: str
     run_id: Optional[str]  # set only when a NEW run is published
-    state: str  # queued | refreshing | succeeded | failed
-    stage: str = "idle"  # account | positions | watchlist | csp | cc | roll | publish
+    state: str  # ATTEMPT_QUEUED | ATTEMPT_REFRESHING | ATTEMPT_SUCCEEDED | ATTEMPT_FAILED
+    stage: str = ATTEMPT_STAGE_IDLE  # ATTEMPT_STAGE_* while a refresh runs
     progress: float = 0.0  # 0..1
     started_at: Optional[str] = None
     finished_at: Optional[str] = None

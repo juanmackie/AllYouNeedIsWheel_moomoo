@@ -4,7 +4,15 @@ from datetime import timezone
 from math import isfinite
 
 from api.services.recommendation_ranking import is_roll_target_eligible
-from core.run_model import max_tradeable_age_sec, resolve_coverage_truth, resolve_session_context
+from core.run_model import (
+    MODE_LIVE,
+    MODE_STAGED,
+    SESSION_OPEN,
+    SESSION_UNKNOWN,
+    max_tradeable_age_sec,
+    resolve_coverage_truth,
+    resolve_session_context,
+)
 from core.scoring_factors import parse_broker_timestamp
 from core.ticker_utils import canonical_underlying, earnings_underlying_ticker
 from core.utils import safe_float
@@ -83,7 +91,7 @@ def validate_exit_ticket(view, requested, *, now_et, now_utc, fetch_quote, fetch
         return blocked("run changed — refresh the action before copying")
     session, _ = resolve_session_context(run, now_et)
     coverage, _ = resolve_coverage_truth(run, session)
-    if session == "unknown" or coverage != "complete":
+    if session == SESSION_UNKNOWN or coverage != "complete":
         return blocked("complete coverage and broker session evidence are required")
     if fetch_positions is None or fetch_quote is None:
         return blocked("current broker positions and quotes must be rechecked")
@@ -129,9 +137,9 @@ def validate_exit_ticket(view, requested, *, now_et, now_utc, fetch_quote, fetch
         if stamp is None:
             raise ValueError("broker quote timestamp unavailable")
         age = (now_utc - stamp.astimezone(timezone.utc)).total_seconds()
-        if age < 0 or (session == "open" and age > max_tradeable_age_sec(run)):
+        if age < 0 or (session == SESSION_OPEN and age > max_tradeable_age_sec(run)):
             raise ValueError("broker quote is stale during the open session")
-        if session != "open" and age < max_tradeable_age_sec(run):
+        if session != SESSION_OPEN and age < max_tradeable_age_sec(run):
             raise ValueError("market appears open now — refresh for live copy")
         bid, ask = safe_float(quote.get("bid"), None), safe_float(quote.get("ask"), None)
         if bid is None or ask is None or not isfinite(bid) or not isfinite(ask) or bid < 0 or ask <= 0 or ask < bid:
@@ -176,7 +184,7 @@ def validate_exit_ticket(view, requested, *, now_et, now_utc, fetch_quote, fetch
             payload.update(
                 contract={**target, **opened}, close_contract=closing, net_credit=round(net_credit, 6), signal_lane=lane
             )
-        payload["mode"] = "live" if session == "open" else "staged"
+        payload["mode"] = MODE_LIVE if session == SESSION_OPEN else MODE_STAGED
         return payload
     except Exception as exc:
         return blocked(str(exc))
