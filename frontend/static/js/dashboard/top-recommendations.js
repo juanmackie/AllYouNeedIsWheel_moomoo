@@ -3,6 +3,7 @@
  * Displays the highest-scoring option opportunities with auto-refresh
  */
 import { fetchRunState, refreshRun, markRecommendationTaken } from './api-run.js';
+import { attemptIsActive } from './api-core.js';
 import { buildTicketText, copyEligibility, contractFingerprint, isTaken as ticketIsTaken, copyTicket as copySharedTicket } from './ticket.js';
 export { buildTicketText, copyEligibility, contractFingerprint, isTaken } from './ticket.js';
 import { initPresetSelector } from './preset-selector.js';
@@ -1565,7 +1566,7 @@ export async function loadTopRecommendations(manualRefresh = false) {
                 tradeable: Boolean(snapshot.tradeable),
                 attempt,
             }
-            : (['queued', 'refreshing'].includes(attempt.state)
+            : (attemptIsActive(attempt)
                 ? { generating: true, signals: [], attempt }
                 : { error: attempt.latest_error || 'No completed wheel run is available.' });
 

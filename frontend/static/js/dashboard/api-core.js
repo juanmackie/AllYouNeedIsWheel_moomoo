@@ -3,6 +3,13 @@
  * Kept separate from the barrel module to avoid circular imports.
  */
 
+/** Whether a refresh attempt is in flight (`queued`/`refreshing`) — the one
+ * definition every dashboard consumer shares. */
+export function attemptIsActive(attempt) {
+    const state = attempt && attempt.state;
+    return state === 'queued' || state === 'refreshing';
+}
+
 export function withTimeout(promise, ms = 15000) {
     return Promise.race([
         promise,

@@ -27,7 +27,7 @@
  * poll, and silently gave up on scans longer than 60s.
  */
 
-import { fetchWithTimeout, readJsonSafely } from './api-core.js';
+import { attemptIsActive, fetchWithTimeout, readJsonSafely } from './api-core.js';
 import { renderRunStrip, renderRunCommunicationError } from './run-strip.js';
 
 const POLL_INTERVAL_MS = 5000;
@@ -49,11 +49,6 @@ export function getPollIntervalMs() {
 function extractRunId(payload) {
     const run = payload && payload.snapshot && payload.snapshot.run;
     return run ? run.run_id : null;
-}
-
-function attemptIsActive(attempt) {
-    const state = attempt && attempt.state;
-    return state === 'queued' || state === 'refreshing';
 }
 
 function clearTimer() {

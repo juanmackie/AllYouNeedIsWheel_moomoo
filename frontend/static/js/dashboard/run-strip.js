@@ -13,7 +13,7 @@
  * keeping exactly one /api/run request per 5s tick.
  */
 
-import { fetchWithTimeout, readJsonSafely } from './api-core.js';
+import { attemptIsActive, fetchWithTimeout, readJsonSafely } from './api-core.js';
 import { renderActiveWatchlist } from './active-watchlist.js';
 import { renderNextActions } from './next-actions.js';
 import { refreshRun } from './api-run.js';
@@ -56,7 +56,7 @@ function renderRefreshProgress(attempt) {
     const details = document.getElementById('run-progress-details');
     if (!details) return;
 
-    const active = attempt?.state === 'refreshing' || attempt?.state === 'queued';
+    const active = attemptIsActive(attempt);
     details.hidden = !active;
     if (!active) return;
 
@@ -224,7 +224,7 @@ export function renderRunStrip(attempt, snapshot, opts = {}) {
         : '--';
     setBadge('run-snapshot-preset', `PUBLISHED SNAPSHOT ${snapshotPresetLabel}`, 'bg-secondary');
 
-    const active = attempt?.state === 'refreshing' || attempt?.state === 'queued';
+    const active = attemptIsActive(attempt);
     renderRefreshProgress(attempt);
     const runId = snapshot?.run?.run_id ?? null;
     if (active || runId !== lastRenderedRunId) refreshRequestError = null;
