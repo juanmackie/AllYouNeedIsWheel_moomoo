@@ -8,6 +8,8 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
+from core.run_model import ATTEMPT_STAGES, ATTEMPT_STATES
+
 from .earnings_repository import EarningsRepository
 from .fills_repository import CashFlowRepository, FillsRepository
 from .iv_repository import IVRepository
@@ -450,7 +452,17 @@ class OptionsDatabase:
         return snapshots
 
     def save_refresh_attempt(self, attempt):
-        """Persist a RefreshAttempt row."""
+        """Persist a RefreshAttempt row.
+
+        The attempt vocabulary is single-sourced in ``core.run_model``
+        (``ATTEMPT_STATES``/``ATTEMPT_STAGES``); a state or stage outside it
+        is a producer bug and is rejected here, at the one persistence choke
+        point, instead of being stored for readers to misinterpret.
+        """
+        if attempt.state not in ATTEMPT_STATES:
+            raise ValueError(f"unknown refresh attempt state: {attempt.state!r}")
+        if attempt.stage not in ATTEMPT_STAGES:
+            raise ValueError(f"unknown refresh attempt stage: {attempt.stage!r}")
         with pooled_connection(self.db_path) as conn:
             conn.execute(
                 """

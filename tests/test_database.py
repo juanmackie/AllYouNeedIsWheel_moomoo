@@ -13,6 +13,7 @@ import threading
 import unittest
 from datetime import datetime, timedelta
 
+from core.run_model import RefreshAttempt
 from db.database import OptionsDatabase
 from db.schema import create_tables, migrate_database
 from db.sqlite_pool import close_connection_pool, pooled_connection
@@ -38,6 +39,23 @@ class TestOptionsDatabase(unittest.TestCase):
         if os.path.exists(self.db_path):
             os.remove(self.db_path)
         os.rmdir(self.temp_dir)
+
+    def test_save_refresh_attempt_rejects_unknown_state_and_stage(self):
+        with self.assertRaises(ValueError):
+            self.db.save_refresh_attempt(RefreshAttempt(attempt_id="bad-state", run_id=None, state="bogus"))
+        with self.assertRaises(ValueError):
+            self.db.save_refresh_attempt(
+                RefreshAttempt(attempt_id="bad-stage", run_id=None, state="queued", stage="bogus")
+            )
+        self.assertIsNone(self.db.get_latest_attempt())
+
+    def test_save_refresh_attempt_round_trips_legal_vocabulary(self):
+        self.db.save_refresh_attempt(
+            RefreshAttempt(attempt_id="ok-1", run_id=None, state="refreshing", stage="discover", progress=0.5)
+        )
+        latest = self.db.get_latest_attempt()
+        self.assertEqual(latest["state"], "refreshing")
+        self.assertEqual(latest["stage"], "discover")
 
     def test_v13_directory_migration_is_additive_idempotent_and_scoped(self):
         self.db.set_setting("preserve", "yes")
