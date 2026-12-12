@@ -16,6 +16,24 @@ from math import isfinite
 from core.ticker_utils import earnings_underlying_ticker
 
 
+def _stress_budget_fit(candidate: dict, requested: int, contracts: int, used_pct: float) -> tuple[int, float]:
+    """Fit contracts within the remaining cumulative drawdown budget (Phoenix P6).
+
+    Per-candidate `risk_budget_used_pct` is the stress loss at recommended size
+    as % of the account drawdown budget. Returns (fitted_contracts, per-contract
+    pct); a missing/invalid field counts as 0% (legacy callers keep old behavior).
+    """
+    try:
+        total_pct = float(candidate.get("risk_budget_used_pct", candidate.get("risk_budget_used", 0)) or 0)
+    except (TypeError, ValueError):
+        total_pct = 0.0
+    per_contract_pct = total_pct / requested if total_pct > 0 and requested > 0 else 0.0
+    if per_contract_pct <= 0:
+        return contracts, 0.0
+    fit = int(max(100.0 - used_pct, 0.0) // per_contract_pct)
+    return min(contracts, fit), per_contract_pct
+
+
 def deployment_plan(
     candidates: list[dict] | None,
     cash_available: float,
@@ -58,6 +76,10 @@ def deployment_plan(
     counts: dict[str, int] = {}
     ticker_cash: dict[str, float] = {}
     leveraged_cash = 0.0
+    # Phoenix P6: cumulative share of the drawdown budget already committed by
+    # earlier lines in this plan (per-candidate risk_budget_used_pct is the
+    # stress loss at recommended size as % of the account drawdown budget).
+    stress_budget_used_pct = 0.0
     leveraged = {earnings_underlying_ticker(str(t or "")).upper() for t in leveraged_tickers}
 
     def skip(candidate: dict, reason_code: str, reason: str) -> None:
@@ -116,8 +138,15 @@ def deployment_plan(
             skip(candidate, code, "No cash remains within the configured allocation caps")
             continue
 
+        contracts, per_contract_pct = _stress_budget_fit(candidate, requested, contracts, stress_budget_used_pct)
+        if contracts <= 0:
+            skip(candidate, "portfolio_stress_budget", "Cumulative stress loss would exceed the drawdown budget")
+            continue
+        stress_used = per_contract_pct * contracts
+
         planned = dict(candidate)
         planned["deployment_contracts"] = contracts
+        planned["deployment_stress_budget_pct"] = round(stress_used, 2)
         planned["deployment_cash_required"] = round(contracts * cash_required, 2)
         planned["deployment_income"] = round(
             contracts * float(candidate.get("bid_premium_per_contract", candidate.get("premium_per_contract", 0)) or 0),
@@ -128,6 +157,7 @@ def deployment_plan(
         ticker_cash[underlying] = ticker_cash.get(underlying, 0.0) + spent
         if underlying in leveraged:
             leveraged_cash += spent
+        stress_budget_used_pct += stress_used
         planned["deployment_cash_remaining"] = room
         selected.append(planned)
         counts[underlying] = counts.get(underlying, 0) + 1
@@ -149,6 +179,7 @@ def deployment_plan(
         "cash_left": round(remaining - total_cash, 2),
         "cash_budget": round(budget, 2),
         "capital_weighted_return_per_day": round(weighted_return, 8),
+        "stress_budget_used_pct": round(stress_budget_used_pct, 2),
     }
 
 

@@ -39,7 +39,6 @@ sys.path.insert(0, str(REPO_ROOT))
 import core.moomoo_sdk_log  # noqa: E402,F401 - prepares the SDK log dir before moomoo imports
 from api.services.recommendation_ranking import candidate_field, csp_tail_risk_gate, rank_key  # noqa: E402
 from config import Config  # noqa: E402
-from core.scoring_factors import parse_broker_timestamp  # noqa: E402
 from core.utils import safe_float  # noqa: E402
 from tools.replay_wheel import render_wheel, replay_wheel  # noqa: E402
 
@@ -66,7 +65,7 @@ RULE_ORDER = ("R0_published", "R1_current", "R2_no_tail_gate", "R3_low_delta", "
 R5_ORDER = ("R5_calm", "R5_mom", "R5_liq")
 RULE_ORDER = RULE_ORDER + R5_ORDER  # variants are measured after the frozen rules
 R6_ORDER = ("R6_no_event",)  # earnings-timing variant; see variant_rules()
-RULE_ORDER = RULE_ORDER + R6_ORDER + ("S_budget",)  # budgeted sizing variant measured last
+RULE_ORDER = RULE_ORDER + R6_ORDER + ("S_budget", "R7_netfee")  # budgeted sizing + net-fee variants measured last
 WF_RULES = ("R1_current", "R2_no_tail_gate", "R3_low_delta", "R4_model_ev")
 WF_POLICY_RULES = ("R1_stop2", "R1_roll21")  # policy walk-forward candidates (see walk_forward)
 # Exit policies applied to the decision-relevant series. 'hold' is the reference
@@ -134,6 +133,8 @@ class Cohort:
     candidates: list
     pool: list
     cash_csp: float = 0.0  # persisted cash_available_for_csp at decision time
+    env: str = ""
+    account_id: str = ""
 
 
 class Bar(NamedTuple):
@@ -177,7 +178,12 @@ class Trade:
 
 
 class Leg(NamedTuple):
-    """One series observation (rule or baseline) used by the metrics."""
+    """One series observation (rule or baseline) used by the metrics.
+
+    `entry` is the cohort session the trade belongs to; cohort-pair metrics
+    group by session so the same session published under several account
+    scopes counts once (Phoenix review fix).
+    """
 
     cohort: int
     ticker: str
@@ -186,6 +192,7 @@ class Leg(NamedTuple):
     capital: float
     days: int
     assigned: bool | None
+    entry: date | None = None
 
 
 # ---------------------------------------------------------------- contracts and selection
@@ -291,8 +298,15 @@ def select_published(signals: list, pool: list[Contract]) -> tuple[list[Contract
     return picks, dropped
 
 
-def select_rules(pool: list[Contract], leveraged) -> dict[str, list[Contract]]:
-    """Frozen selection rules R1..R4, the gated POOL baseline, and the ungated POOL_ALL baseline."""
+def select_rules(
+    pool: list[Contract], leveraged, round_trip_fee: float = 2 * FALLBACK_OPTION_FEE
+) -> dict[str, list[Contract]]:
+    """Frozen selection rules R1..R4, R7, the gated POOL baseline, and the ungated POOL_ALL baseline.
+
+    R7_netfee (research-only, Phoenix P4): rank by slippage-and-fee-adjusted net
+    credit per deployed capital-day instead of gross bid velocity. Production
+    `rank_key` is unchanged until R7 earns out-of-sample promotion.
+    """
     gated = [c for c in pool if csp_tail_risk_gate(c.raw, leveraged) is None]
     ranked_gated = sorted(gated, key=lambda c: rank_key(c.raw))
     ranked_all = sorted(pool, key=lambda c: rank_key(c.raw))
@@ -302,11 +316,19 @@ def select_rules(pool: list[Contract], leveraged) -> dict[str, list[Contract]]:
         with_ev,
         key=lambda c: (-c.expected_value / (c.strike * 100 * max(c.dte, 1)), rank_key(c.raw)),
     )
+    netfee = sorted(
+        gated,
+        key=lambda c: (
+            -((c.bid - 0.25 * (c.ask - c.bid)) * 100.0 - round_trip_fee) / (c.strike * 100.0 * max(c.dte, 1)),
+            rank_key(c.raw),
+        ),
+    )
     return {
         "R1_current": top_distinct(ranked_gated),
         "R2_no_tail_gate": top_distinct(ranked_all),
         "R3_low_delta": top_distinct(low_delta),
         "R4_model_ev": top_distinct(by_ev),
+        "R7_netfee": top_distinct(netfee),
         "POOL": ranked_gated,
         "POOL_ALL": ranked_all,
     }
@@ -393,15 +415,11 @@ def variant_rules(
 # ---------------------------------------------------------------- timing and cohorts
 
 
-def _quote_time(raw: dict):
-    return raw.get("quote_update_time") or (raw.get("wheel_decision") or {}).get("quote_update_time")
-
-
 def decision_time(raws: list, published_at: datetime) -> tuple[datetime, str]:
-    """Broker quote time (US Eastern) when present, else the publish time in Eastern."""
-    stamps = [t for t in (parse_broker_timestamp(_quote_time(r)) for r in raws) if t is not None]
-    if stamps:
-        return max(stamps), "quote"
+    """Publish time in Eastern. Quote stamps can precede publication (stale quotes
+    captured at refresh), so deriving the entry from them simulates entries before
+    the signal existed — leakage removed (Phoenix P1). `raws` kept for call-site
+    compatibility; source is always 'published'."""
     return published_at.astimezone(NY), "published"
 
 
@@ -417,8 +435,12 @@ def entry_session(decision: datetime, source: str, trading_dates: list[date]) ->
 
 
 def build_cohorts(snapshots: list[dict], trading_dates: list[date]) -> tuple[list[Cohort], dict]:
-    """Group snapshots by entry session. The last published snapshot of each session is the cohort."""
-    latest: dict[date, tuple[dict, str]] = {}
+    """Group snapshots by (env, account_id, entry session) — accounts never collide.
+
+    The last published snapshot of each session within one account scope is the
+    cohort. Scopes missing env/account_id (legacy fixtures) share the "" scope.
+    """
+    latest: dict[tuple, tuple[dict, str]] = {}
     stats = {"empty": 0, "unplaced": 0}
     for snap in sorted(snapshots, key=lambda s: s["published_at"]):
         if not snap["candidates"] and not snap["signals"]:
@@ -429,10 +451,12 @@ def build_cohorts(snapshots: list[dict], trading_dates: list[date]) -> tuple[lis
         if session is None:
             stats["unplaced"] += 1
             continue
-        latest[session] = (snap, source)
+        key = (str(snap.get("env") or ""), str(snap.get("account_id") or ""), session)
+        latest[key] = (snap, source)
     cohorts = []
-    for idx, session in enumerate(sorted(latest)):
-        snap, source = latest[session]
+    for idx, key in enumerate(sorted(latest, key=lambda k: (k[2], k[0], k[1]))):
+        env, account_id, session = key
+        snap, source = latest[key]
         raws = dedupe(snap["candidates"])
         cohorts.append(
             Cohort(
@@ -445,6 +469,8 @@ def build_cohorts(snapshots: list[dict], trading_dates: list[date]) -> tuple[lis
                 candidates=raws,
                 pool=pool_contracts(raws),
                 cash_csp=float(snap.get("portfolio", {}).get("cash_available_for_csp") or 0.0),
+                env=env,
+                account_id=account_id,
             )
         )
     return cohorts, stats
@@ -630,11 +656,11 @@ def _policy_exit(
         bar = stock.bars[day]
         value = _bs_put(bar.close, contract.strike, (contract.expiration - day).days / 365.0, BASE_RATE, iv)
         if policy in POLICY_REALIZE and value <= (1.0 - POLICY_REALIZE[policy]) * credit:
-            return _PolicyExit(day, value + slippage * spread, False)
+            return _PolicyExit(day, 100.0 * (value + slippage * spread), False)  # per-contract dollars
         if policy in POLICY_STOP_COST and value >= POLICY_STOP_COST[policy] * credit:
-            return _PolicyExit(day, value + slippage * spread, False)
+            return _PolicyExit(day, 100.0 * (value + slippage * spread), False)  # per-contract dollars
         if policy == "roll21" and (contract.expiration - day).days <= ROLL_DTE and bar.close <= contract.strike:
-            return _PolicyExit(day, value + slippage * spread, False)
+            return _PolicyExit(day, 100.0 * (value + slippage * spread), False)  # per-contract dollars
     return _PolicyExit(None, 0.0, settlement.stock_exit < contract.strike)
 
 
@@ -780,7 +806,11 @@ def replay(cohorts: list[Cohort], prices: dict, fees: dict, leveraged, last_date
         variants, var_reasons = variant_rules(cohort.pool, features_by, leveraged)
         for rule, reasons in var_reasons.items():
             feature_reasons[rule].update(reasons)
-        selections = {"R0_published": published, **select_rules(cohort.pool, leveraged), **variants}
+        selections = {
+            "R0_published": published,
+            **select_rules(cohort.pool, leveraged, round_trip_fee=2 * fees["option_fee_per_contract"]),
+            **variants,
+        }
         # S_budget: greedy budget-constrained deployment in persisted rank order
         # (sizing variant). A contract fits when its required capital fits the cash
         # that was actually available at decision time.
@@ -877,6 +907,7 @@ def replay(cohorts: list[Cohort], prices: dict, fees: dict, leveraged, last_date
         },
         "features": {"coverage": feature_coverage, "skip_reasons": {r: dict(c) for r, c in feature_reasons.items()}},
         "gate_split": {k: {"n": len(v), "mean_roc": (sum(v) / len(v)) if v else None} for k, v in gate_split.items()},
+        "portfolio_ledger": _portfolio_ledgers(trades, cohorts),
     }
 
 
@@ -893,7 +924,9 @@ def legs_for(trades: list[Trade], kind: str = "rule", slippage: float = BASE_SLI
             pnl, assigned = trade.stock_pnl, None
         else:
             pnl, assigned = trade.spy_pnl, None
-        legs.append(Leg(trade.cohort, trade.ticker, trade.expiration, pnl, trade.capital, trade.days, assigned))
+        legs.append(
+            Leg(trade.cohort, trade.ticker, trade.expiration, pnl, trade.capital, trade.days, assigned, trade.entry)
+        )
     return legs
 
 
@@ -910,10 +943,17 @@ def pooled_rate(legs: list[Leg], rate: float) -> float | None:
 
 
 def _cohort_pairs(legs: list[Leg], rate: float) -> list[tuple[float, float]]:
-    sums: dict[int, tuple[float, float]] = {}
+    """Excess/capital-day sums per independent session (entry date).
+
+    Scopes sharing one entry session pool into a single pair, so duplicate
+    sessions cannot inflate cohort counts or narrow the bootstrap interval.
+    Legs without an entry fall back to their cohort index.
+    """
+    sums: dict = {}
     for leg in legs:
-        excess, capital_days = sums.get(leg.cohort, (0.0, 0.0))
-        sums[leg.cohort] = (excess + _excess(leg, rate), capital_days + leg.capital * leg.days)
+        key = ("session", leg.entry) if leg.entry is not None else ("cohort", leg.cohort)
+        excess, capital_days = sums.get(key, (0.0, 0.0))
+        sums[key] = (excess + _excess(leg, rate), capital_days + leg.capital * leg.days)
     return list(sums.values())
 
 
@@ -952,6 +992,78 @@ def _max_drawdown(legs: list[Leg]) -> float:
         peak = max(peak, running)
         worst = max(worst, peak - running)
     return worst
+
+
+def portfolio_ledger(trades: list[Trade], initial_cash: float, slippage: float = BASE_SLIPPAGE) -> dict:
+    """Minimal account-level ledger over resolved trades (Phoenix P5 v1, CSP-only).
+
+    One shared cash balance: capital is reserved at entry and released as
+    `capital + pnl` at expiry; a trade that does not fit the free cash when it
+    starts is counted `insufficient_collateral` and never silently booked.
+    Realized-equity drawdown is over release events only — no daily marks, and
+    assigned shares are treated as cash-released at expiry, so this understates
+    intra-trade drawdown. Unknown (never zero) when starting cash is unknown.
+    """
+    if not initial_cash or initial_cash <= 0:
+        return {"status": "unknown", "reason": "no starting cash in first cohort snapshot"}
+    free = float(initial_cash)
+    open_trades: list[tuple[date, float, float]] = []  # (release day, capital, pnl)
+    accepted = rejected = 0
+    peak_reserved = 0.0
+    equity = float(initial_cash)
+    peak_equity = equity
+    max_dd = 0.0
+    for trade in sorted(trades, key=lambda t: t.entry):  # stable: input order is rank order within a session
+        still_open = []
+        for release_day, capital, pnl in open_trades:
+            if release_day <= trade.entry:
+                free += capital + pnl
+                equity += pnl
+                peak_equity = max(peak_equity, equity)
+                max_dd = max(max_dd, peak_equity - equity)
+            else:
+                still_open.append((release_day, capital, pnl))
+        open_trades = still_open
+        if trade.capital > free:
+            rejected += 1
+            continue
+        free -= trade.capital
+        pnl = trade.pnl[slippage]
+        open_trades.append((trade.entry + timedelta(days=trade.days), trade.capital, pnl))
+        accepted += 1
+        peak_reserved = max(peak_reserved, sum(c for _, c, _ in open_trades))
+    for _day, capital, pnl in open_trades:
+        equity += pnl
+        peak_equity = max(peak_equity, equity)
+        max_dd = max(max_dd, peak_equity - equity)
+        free += capital
+    return {
+        "status": "ok",
+        "initial_cash": round(float(initial_cash), 2),
+        "final_equity": round(equity, 2),
+        "peak_reserved": round(peak_reserved, 2),
+        "accepted": accepted,
+        "rejected_insufficient_collateral": rejected,
+        "realized_max_drawdown": round(max_dd, 2),
+        "limitations": "realized releases only; no daily marks; assignments release cash at expiry",
+    }
+
+
+def _portfolio_ledgers(trades: dict, cohorts: list[Cohort]) -> dict:
+    """Per-scope cash ledgers: each account scope starts from its own first
+    cohort cash, never another account's. POOL covers every gated pool
+    contract (a measurement baseline, not a deployable plan)."""
+    scope_by_idx = {c.idx: f"{c.env or 'default'}:{c.account_id or 'default'}" for c in cohorts}
+    cash_by_scope: dict[str, float] = {}
+    for cohort in cohorts:  # cohorts are session-ordered; first sets starting cash
+        cash_by_scope.setdefault(scope_by_idx[cohort.idx], cohort.cash_csp)
+    out: dict = {"_note": "POOL is the full gated pool baseline, not a deployable plan"}
+    for rule in ("R1_current", "R7_netfee", "POOL"):
+        out[rule] = {
+            scope: portfolio_ledger([t for t in trades[rule] if scope_by_idx.get(t.cohort) == scope], cash)
+            for scope, cash in cash_by_scope.items()
+        }
+    return out
 
 
 def summarize(legs: list[Leg], rate: float) -> dict:
@@ -1037,7 +1149,13 @@ def walk_forward(entries: list[date], trades_by_rule: dict, rules: tuple = WF_RU
                 "test_excess_pooled": pooled_rate(legs_for(test), BASE_RATE),
             }
         )
-    return {"folds": folds, "oos_trades": oos_trades, "oos_cohorts": oos_cohorts, "policy_trades": policy_trades}
+    return {
+        "folds": folds,
+        "oos_trades": oos_trades,
+        "oos_cohorts": oos_cohorts,
+        "oos_sessions": len({entries[k] for k in oos_cohorts}),
+        "policy_trades": policy_trades,
+    }
 
 
 def verdict(oos_cohorts: int, ci: list[float] | None, diff_pool: float | None, diff_spy: float | None) -> dict:
@@ -1054,10 +1172,10 @@ def verdict(oos_cohorts: int, ci: list[float] | None, diff_pool: float | None, d
     if diff_spy is None or diff_spy <= 0:
         reasons.append("out-of-sample excess does not beat SPY on the same trades")
     if not reasons:
-        return {"verdict": "edge_supported", "reasons": []}
+        return {"verdict": "edge_supported", "confirmed": True, "reasons": []}
     if ci is not None and ci[1] < 0:
-        return {"verdict": "negative", "reasons": reasons + ["90% interval upper bound is below 0"]}
-    return {"verdict": "inconclusive", "reasons": reasons}
+        return {"verdict": "negative", "confirmed": False, "reasons": reasons + ["90% interval upper bound is below 0"]}
+    return {"verdict": "inconclusive", "confirmed": False, "reasons": reasons}
 
 
 # ---------------------------------------------------------------- owner fill check
@@ -1173,14 +1291,29 @@ def oos_cells(
 
 
 def policies_cells(policy_trades: dict) -> dict:
-    """Base-case metrics per policy on the decision-relevant series, with vs-hold deltas."""
+    """Base-case metrics per policy on the decision-relevant series, with matched
+    vs-hold deltas: the hold baseline is filtered to the exact contracts the
+    policy resolved, so `iv_unfit` drops cannot flatter a policy (Phoenix P1)."""
     out = {}
+
+    def _key(trade: Trade) -> tuple:
+        return (trade.cohort, trade.ticker, trade.expiration, round(trade.strike, 4))
+
     for rule, by_policy in policy_trades.items():
-        hold = summarize(legs_for(by_policy["hold"]), BASE_RATE)
+        hold_trades = by_policy["hold"]
         cells = {}
         for policy in POLICY_ORDER:
             cell = summarize(legs_for(by_policy[policy]), BASE_RATE)
-            cell["vs_hold_pooled"] = _diff(cell["pooled_excess_per_capday"], hold["pooled_excess_per_capday"])
+            if policy == "hold":
+                matched_hold = hold_trades
+            else:
+                keys = {_key(t) for t in by_policy[policy]}
+                matched_hold = [t for t in hold_trades if _key(t) in keys]
+            cell["vs_hold_pooled"] = _diff(
+                cell["pooled_excess_per_capday"],
+                pooled_rate(legs_for(matched_hold), BASE_RATE),
+            )
+            cell["n_hold_matched"] = len(matched_hold)
             cells[policy] = cell
         out[rule] = cells
     return out
@@ -1191,16 +1324,17 @@ def _fee_note(fees: dict) -> str:
     return f"{state}: option {fees['option_fee_per_contract']:.4f}/contract, stock sale {fees['stock_sale_fee']:.2f}"
 
 
-def _policy_wf_cells(walk_policy: dict, walk_hold: dict) -> dict:
-    """Policy walk-forward summary: per-policy OOS folds/trades/excess vs the hold path.
+def _policy_wf_cells(walk_policy: dict, walk_hold: dict, hold_trades=()) -> dict:
+    """Policy walk-forward summary: per-policy OOS folds/trades/excess vs hold.
 
-    Promotion rule (predeclared 2026-10-25): a policy is OOS-confirmed when it was chosen
-    by >= 8 resolved walk-forward folds and its pooled OOS excess per capital-day is above
-    the hold path's pooled OOS excess on the same instrument.
+    Promotion rule (predeclared 2026-10-25): a policy is OOS-confirmed when it
+    was chosen in >= 8 distinct entry sessions and its pooled OOS excess per
+    capital-day is above the MATCHED hold path (same contracts, R1 hold
+    series) — never a pooled hold over different trades/cohorts.
     """
     cells = {
         "hold": {
-            "oos_cohorts": len(walk_hold["oos_cohorts"]),
+            "oos_cohorts": walk_hold.get("oos_sessions", len(walk_hold["oos_cohorts"])),
             "oos_trades": len(walk_hold["oos_trades"]),
             "excess_pooled": pooled_rate(legs_for(walk_hold["oos_trades"]), BASE_RATE),
         },
@@ -1214,12 +1348,30 @@ def _policy_wf_cells(walk_policy: dict, walk_hold: dict) -> dict:
             for f in walk_policy["folds"]
         ],
     }
+
+    def _key(trade: Trade) -> tuple:
+        return (trade.cohort, trade.ticker, trade.expiration, round(trade.strike, 4))
+
     for policy, trades in walk_policy["policy_trades"].items():
+        excess = pooled_rate(legs_for(trades), BASE_RATE)
+        chosen = len({t.entry for t in trades})  # distinct sessions, not scopes
+        keys = {_key(t) for t in trades}
+        matched_hold = [t for t in hold_trades if _key(t) in keys]
+        matched_excess = pooled_rate(legs_for(matched_hold), BASE_RATE)
         cells[policy] = {
-            "chosen_folds": len({t.cohort for t in trades}),
-            "oos_cohorts": len({t.cohort for t in trades}),
+            "chosen_folds": chosen,
+            "oos_cohorts": chosen,
             "oos_trades": len(trades),
-            "excess_pooled": pooled_rate(legs_for(trades), BASE_RATE),
+            "excess_pooled": excess,
+            "matched_hold_excess_pooled": matched_excess,
+            "n_hold_matched": len(matched_hold),
+            # Promotion artefact (Phoenix P8): machine-readable, same predeclared rule.
+            "confirmed": bool(
+                chosen >= MIN_OOS_COHORTS
+                and excess is not None
+                and matched_excess is not None
+                and excess > matched_excess
+            ),
         }
     return cells
 
@@ -1264,13 +1416,14 @@ def build_report(**parts) -> dict:
         },
         "walk_forward": {
             "folds": parts["walk_forward"]["folds"],
-            "oos_cohorts": len(parts["walk_forward"]["oos_cohorts"]),
+            "oos_cohorts": parts["walk_forward"].get("oos_sessions", len(parts["walk_forward"]["oos_cohorts"])),
             "chosen_counts": dict(
                 Counter(f["chosen_rule"] for f in parts["walk_forward"]["folds"] if "chosen_rule" in f)
             ),
             "oos": oos,
         },
         "verdict": verdict_result,
+        "portfolio_ledger": parts.get("portfolio_ledger", {}),
         "owner_fill_check": parts["fill_check"],
         "price_check": parts["price_check"],
         "wheel_lifecycles": parts["wheel_lifecycles"],
@@ -1745,9 +1898,10 @@ def main(argv: list[str] | None = None) -> int:
         policies=result["policies"],
         feature_coverage=result["features"],
         gate_split=result["gate_split"],
+        portfolio_ledger=result.get("portfolio_ledger", {}),
         walk_forward=walk,
         oos=oos_cells(walk["oos_trades"], result["trades"]["POOL"], walk["oos_cohorts"], result["trades"]["POOL_ALL"]),
-        policy_wf=_policy_wf_cells(walk_policy, walk),
+        policy_wf=_policy_wf_cells(walk_policy, walk, hold_trades=result["policies"]["trades"]["R1_current"]["hold"]),
         wf_policies=result["wf_policies"],
         fill_check=owner_fill_check(fills, cohorts, list(spy.dates)),
         price_check=price_check,

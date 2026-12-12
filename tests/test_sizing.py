@@ -148,6 +148,46 @@ class TestDeploymentPlan(unittest.TestCase):
         self.assertEqual(plan["lines"], [])
         self.assertEqual(plan["skipped"][0]["reason_code"], "held_below_adjusted_basis")
 
+    def test_cumulative_stress_budget_caps_lines(self):
+        def cand(ticker, pct, contracts=1):
+            return {
+                "ticker": ticker,
+                "option_type": "PUT",
+                "cash_required": 1_000,
+                "recommended_contracts": contracts,
+                "risk_budget_used_pct": pct,
+            }
+
+        candidates = [cand("AAA", 60), cand("BBB", 60), cand("CCC", 10)]
+        plan = deployment_plan(candidates, 100_000, reserve_pct=0, per_underlying_cap_pct=100, group_cap_pct=100)
+        self.assertEqual([line["ticker"] for line in plan["lines"]], ["AAA", "CCC"])
+        self.assertEqual(plan["stress_budget_used_pct"], 70.0)
+        self.assertTrue(
+            any(row["ticker"] == "BBB" and row["reason_code"] == "portfolio_stress_budget" for row in plan["skipped"])
+        )
+
+    def test_stress_budget_shrinks_line_to_fitting_contracts(self):
+        candidates = [
+            {
+                "ticker": "AAA",
+                "option_type": "PUT",
+                "cash_required": 1_000,
+                "recommended_contracts": 4,
+                "risk_budget_used_pct": 80,  # 20%/contract -> only 5 fit a fresh 100 budget; cash asked 4
+            },
+            {
+                "ticker": "BBB",
+                "option_type": "PUT",
+                "cash_required": 1_000,
+                "recommended_contracts": 2,
+                "risk_budget_used_pct": 80,  # 40%/contract; 20 remaining -> 0 fit
+            },
+        ]
+        plan = deployment_plan(candidates, 100_000, reserve_pct=0, per_underlying_cap_pct=100, group_cap_pct=100)
+        self.assertEqual(plan["lines"][0]["deployment_contracts"], 4)
+        self.assertEqual(plan["lines"][0]["deployment_stress_budget_pct"], 80.0)
+        self.assertEqual([line["ticker"] for line in plan["lines"]], ["AAA"])
+
 
 if __name__ == "__main__":
     unittest.main()

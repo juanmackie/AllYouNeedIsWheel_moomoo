@@ -282,11 +282,25 @@ Exit thresholds are explicit in every preset (v10): `exit_profit_take_pct`
 (50), `exit_stop_loss_pct` (-100, the mark reaching 2x the entry credit),
 `exit_delta` (0.65) and `exit_deep_itm_pct` (15), beside the per-preset
 `roll_dte`. They reach the scorer through the preset's screener profile
-(`core.position_scorer.exit_thresholds_from_context`). The offline replay found
-the loss stop and the early roll flipped the published-pick edge from negative
-to positive, so these are the highest-leverage settings. The values are the
-former defaults, unchanged across presets until the replay gives evidence to
-differ.
+(`core.position_scorer.exit_thresholds_from_context`). A prior replay
+statement that the loss stop and early roll flipped the published-pick edge
+from negative to positive is **withdrawn**: it relied on an exit-cost unit
+error (per-share buyback deducted against per-contract credit) found and
+fixed in Phoenix P1. The values are the former defaults, unchanged across
+presets until the corrected replay gives evidence to differ.
+
+### Promotion gate (Phoenix P8)
+
+No ranking, sizing, or exit change reaches production on narrative evidence.
+The offline replay (`tools/replay_signals.py`) is the single gate: a rule or
+exit policy is promotable only when its report carries `confirmed: true` —
+for the walk-forward verdict, at least 8 resolved out-of-sample cohorts
+with the 90% interval lower bound above 0 and excess beating both POOL and
+SPY on the same cohorts; for exit policies, chosen by at least 8 resolved
+folds with pooled out-of-sample excess above the matched hold path. Eight
+cohorts is a floor, not proof. Promotion additionally needs independent
+review and explicit owner sign-off recorded with the change; a failing
+candidate stays research-only and its results are kept, not deleted.
 
 A post-assignment share stop is only a replay study (`tools/replay_wheel.py`,
 "Post-assignment share stop"): it measures selling assigned shares at the first

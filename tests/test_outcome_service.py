@@ -592,6 +592,9 @@ class TestAggregateGroup(unittest.TestCase):
             "slippage_per_contract": -5.0,
             "fees_known": True,
             "fees_total": 1.0,
+            "realized_premium_in_dollars": 105.0,
+            "realized_premium_out_dollars": 30.0,
+            "realized_fees_dollars": 2.0,
             "ticker": "AAPL",
         }
         unknown = dict(measured, outcome_status="unknown", net_pnl=None, fees_known=False, fees_total=None)
@@ -615,12 +618,16 @@ class TestAggregateGroup(unittest.TestCase):
         self.assertAlmostEqual(agg["quoted_credit_avg_per_contract"], 110.0)
         self.assertAlmostEqual(agg["filled_credit_avg_per_contract"], 105.0)
         self.assertEqual(agg["fees_unknown_count"], 1)
+        self.assertAlmostEqual(agg["realized_premium_in_dollars"], 105.0)
+        self.assertAlmostEqual(agg["realized_premium_out_dollars"], 30.0)
+        self.assertAlmostEqual(agg["realized_fees_dollars"], 2.0)
 
     def test_empty_group_has_zero_coverage(self):
         agg = aggregate_group([])
         self.assertEqual(agg["sample_size"], 0)
         self.assertEqual(agg["coverage_pct"], 0.0)
         self.assertIsNone(agg["owner_efficiency"])
+        self.assertIsNone(agg["realized_premium_in_dollars"])
 
 
 class TestFilterRecords(unittest.TestCase):
@@ -660,6 +667,14 @@ class TestOutcomeServiceWithFakeDb(unittest.TestCase):
         self.assertIn("by_event_tier", payload["groups"])
         self.assertEqual(payload["groups"]["by_preset"][0]["key"], "balanced")
         self.assertEqual(payload["outcomes"][0]["fills"][0]["fill_id"], fills[0]["fill_id"])
+        # Phoenix P2 split: sell 1x$105, buyback 1x$30, fees $1+$1 (known)
+        outcome = payload["outcomes"][0]
+        self.assertAlmostEqual(outcome["realized_premium_in_dollars"], 105.0)
+        self.assertAlmostEqual(outcome["realized_premium_out_dollars"], 30.0)
+        self.assertAlmostEqual(outcome["realized_fees_dollars"], 2.0)
+        self.assertAlmostEqual(payload["totals"]["realized_premium_in_dollars"], 105.0)
+        self.assertFalse(payload["snapshot_truncated"])
+        self.assertFalse(payload["fill_truncated"])
 
     def test_ingest_requires_connection(self):
         from api.services.outcome_service import OutcomeService

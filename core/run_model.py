@@ -503,6 +503,10 @@ class WheelRunSnapshot:
     # its account observation, policy version and clock through these
     # references; defaults keep pre-field snapshots loadable.
     evidence: dict = field(default_factory=dict)
+    # Phoenix P3 signal funnel: counts/reasons computed at scan time (total
+    # scored, blocked-reason counts, coverage) that were previously discarded.
+    # Default {} keeps pre-field snapshots loadable; {} means unknown, not zero.
+    funnel: dict = field(default_factory=dict)
 
     @property
     def tradeable(self) -> bool:
@@ -563,6 +567,7 @@ class WheelRunSnapshot:
             "deployment_plan": dict(self.deployment_plan or {}),
             "next_actions": list(self.next_actions),
             "evidence": dict(self.evidence or {}),
+            "funnel": dict(self.funnel or {}),
         }
 
 

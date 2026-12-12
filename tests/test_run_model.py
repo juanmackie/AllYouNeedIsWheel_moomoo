@@ -61,6 +61,19 @@ class TestSnapshotCashFields(unittest.TestCase):
         self.assertIsNone(payload["cash_available_for_csp"])
         self.assertIsNone(payload["broker_buying_power"])
         self.assertIsNone(payload["cash_reserved_for_csp"])
+        # Phoenix P3: pre-funnel snapshots load as {} = unknown, never zero counts
+        self.assertEqual(payload["funnel"], {})
+
+    def test_funnel_survives_serialization(self):
+        from dataclasses import replace
+
+        snap = replace(
+            _make_snapshot(),
+            funnel={"total_scored": 42, "blocked_reason_counts": {"stale": 3}, "csp_picks": 2},
+        )
+        payload = snap.to_dict()
+        self.assertEqual(payload["funnel"]["total_scored"], 42)
+        self.assertEqual(payload["funnel"]["blocked_reason_counts"], {"stale": 3})
 
     def test_csp_cash_available_survives_snapshot_build_and_serialization(self):
         runner = WheelRunner(MagicMock(), MagicMock(), {"portfolio_env": "SIMULATE", "account_id": ""})

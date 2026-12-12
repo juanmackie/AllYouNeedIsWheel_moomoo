@@ -112,6 +112,19 @@ function renderTotals(totals) {
     ['Capital-days', capitalDaysText(totals.capital_days)],
     ['Net / capital-day', efficiencyRate(efficiency)],
     ['Avg slippage', Number.isFinite(avgSlippage) ? _signedMoney(avgSlippage) : '—'],
+    // Already computed by the API (owner_summary); rendered only now (Phoenix P7).
+    // Drawdown is realized option-legs only — never account NAV. Null → em dash.
+    [
+      'Drawdown (realized legs)',
+      Number.isFinite(_optNum(totals.drawdown)) ? formatCurrency(Math.abs(_optNum(totals.drawdown))) : '—',
+      _optNum(totals.drawdown) > 0 ? 'ft-td-down' : '',
+    ],
+    [
+      'Open losses',
+      Number.isFinite(_optNum(totals.open_losses)) ? _signedMoney(_optNum(totals.open_losses)) : '—',
+      _optNum(totals.open_losses) < 0 ? 'ft-td-down' : '',
+    ],
+    ['Owner-linked', String(_count(totals.owner_linked_count))],
   ];
   for (const [label, value, extraClass = ''] of metrics) el.appendChild(metricCell(label, value, extraClass));
 }

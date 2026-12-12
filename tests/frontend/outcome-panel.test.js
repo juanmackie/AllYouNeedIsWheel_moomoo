@@ -75,6 +75,7 @@ function samplePayload() {
       owner_efficiency: 0.005,
       open_losses: 0,
       drawdown: 0,
+      owner_linked_count: 1,
       quoted_credit_avg_per_contract: 1.25,
       filled_credit_avg_per_contract: 1.18,
       avg_slippage_per_contract: -0.07,
@@ -197,11 +198,16 @@ describe('outcome-panel rendering', () => {
     expect(totals).not.toContain('Net outcome');
     expect(totals).toContain('$410.00');
     expect(totals).toContain('Capital-days');
+    expect(totals).toContain('Drawdown (realized legs)');
+    expect(totals).toContain('Open losses');
+    expect(totals).toContain('Owner-linked');
   });
 
   it('shows unknown capital-days as an em dash and formats known values with separators', async () => {
     const payload = samplePayload();
     payload.totals.capital_days = null;
+    payload.totals.drawdown = null;
+    payload.totals.open_losses = null;
     payload.groups.by_ticker[0].capital_days = 3974873;
     payload.groups.by_preset[0].capital_days = null;
     payload.outcomes[0].capital_days = 3974873;
@@ -213,6 +219,8 @@ describe('outcome-panel rendering', () => {
       .find((m) => m.querySelector('.outcome-metric__label').textContent === label)
       .querySelector('.outcome-metric__value').textContent;
     expect(metricValue('Capital-days')).toBe('—');
+    expect(metricValue('Drawdown (realized legs)')).toBe('—');
+    expect(metricValue('Open losses')).toBe('—');
 
     const tickerRows = document.getElementById('outcome-group-ticker').querySelectorAll('tr');
     expect(tickerRows[0].children[5].textContent).toBe('3,974,873');

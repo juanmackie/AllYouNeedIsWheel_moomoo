@@ -15,6 +15,7 @@ from tools.replay_signals import (
     CandleStore,
     Trade,
     _Abort,
+    _policy_wf_cells,
     bootstrap_ci,
     build_cohorts,
     build_series,
@@ -22,14 +23,17 @@ from tools.replay_signals import (
     cohort_trades,
     decision_features,
     entry_session,
+    legs_for,
     make_trade,
     policy_exit_early,
     policy_trade,
     pool_contracts,
+    portfolio_ledger,
     replay,
     select_published,
     select_rules,
     settle_contract,
+    summarize,
     to_contract,
     variant_rules,
     verdict,
@@ -426,6 +430,117 @@ def test_policy_stop_exits_early_and_avoids_assignment():
     assert stopped.assigned is False
     assert 0 < stopped.days <= 6  # closed mid-cycle, before expiry
     assert stopped.pnl[BASE_SLIPPAGE] > hold.pnl[BASE_SLIPPAGE]  # caps the assignment loss
+    # Regression (Phoenix P1): buy-to-close cost is per-contract dollars.
+    # The flawed per-share subtraction reported +90.20 on this exact fixture.
+    assert stopped.pnl[BASE_SLIPPAGE] == pytest.approx(-256.13, abs=0.05)
+
+
+def test_policy_exit_early_charges_per_contract_close_cost():
+    contract = to_contract(_raw(strike=50.0, bid=1.0, ask=1.2, dte=14))
+    stock = _bars(
+        ("2026-10-23", 55, 55, None),
+        ("2026-10-26", 52, 52, None),
+        ("2026-10-27", 48, 48, None),
+    )
+    spy = _bars(("2026-10-23", 100, 100, None), ("2026-10-27", 101, 102, None))
+    trade = policy_exit_early(0, contract, stock, spy, ENTRY, FEES, "stop2")
+    assert isinstance(trade, Trade)
+    assert trade.pnl[BASE_SLIPPAGE] == pytest.approx(-256.13, abs=0.05)
+
+
+def test_stale_quote_cannot_backdate_entry_before_publication():
+    snapshot = {
+        "snapshot_id": "late",
+        "published_at": datetime(2026, 10, 26, 15, 0, tzinfo=timezone.utc),  # 11:00 ET Mon
+        "env": "SIMULATE",
+        "account_id": "acct-1",
+        "signals": [],
+        "candidates": [_raw(quote_update_time="2026-10-22 16:00:00")],
+    }
+    trading = [date(2026, 10, 23), date(2026, 10, 26), date(2026, 10, 27)]
+    cohorts, _stats = build_cohorts([snapshot], trading)
+    assert cohorts[0].entry == date(2026, 10, 27)  # never the stale-quote session
+    assert cohorts[0].decision_source == "published"
+
+
+def test_build_cohorts_keeps_account_scopes_separate():
+    base = {
+        "published_at": datetime(2026, 10, 19, 13, 0, tzinfo=timezone.utc),
+        "signals": [],
+        "candidates": [_raw()],
+    }
+    sim = {**base, "snapshot_id": "sim", "env": "SIMULATE", "account_id": "a1"}
+    real = {**base, "snapshot_id": "real", "env": "REAL", "account_id": "a2"}
+    cohorts, _stats = build_cohorts([sim, real], [date(2026, 10, 19), date(2026, 10, 20)])
+    assert [(c.snapshot_id, c.env, c.account_id) for c in cohorts] == [
+        ("real", "REAL", "a2"),
+        ("sim", "SIMULATE", "a1"),
+    ]  # sorted by (session, env, account_id)
+
+
+def test_r7_netfee_prefers_tight_spread_over_gross_velocity():
+    pool = pool_contracts(
+        [
+            _raw("AAA", bid=1.2, ask=2.2, capital_velocity_per_day=0.02),
+            _raw("BBB", bid=1.0, ask=1.02, capital_velocity_per_day=0.001),
+        ]
+    )
+    rules = select_rules(pool, leveraged=())
+    assert rules["R1_current"][0].ticker == "AAA"
+    assert rules["R7_netfee"][0].ticker == "BBB"
+
+
+def test_portfolio_ledger_reserves_collateral_once():
+    def _t(entry, days, pnl, capital=6000.0):
+        return Trade(
+            cohort=0,
+            ticker="AAA",
+            expiration=entry + timedelta(days=days),
+            entry=entry,
+            strike=60.0,
+            capital=capital,
+            days=days,
+            pnl={s: pnl for s in SLIPPAGE_LEVELS},
+            assigned=False,
+            stock_pnl=0.0,
+            spy_pnl=0.0,
+        )
+
+    trades = [
+        _t(date(2026, 10, 1), 10, 100.0),
+        _t(date(2026, 10, 2), 10, 50.0),  # overlaps A: insufficient collateral
+        _t(date(2026, 10, 12), 5, 25.0),  # after A releases: accepted
+    ]
+    ledger = portfolio_ledger(trades, 10000.0)
+    assert ledger["accepted"] == 2
+    assert ledger["rejected_insufficient_collateral"] == 1
+    assert ledger["peak_reserved"] == 6000.0
+    assert ledger["final_equity"] == 10125.0
+    assert portfolio_ledger(trades, 0.0)["status"] == "unknown"
+
+
+def test_cohort_pairs_group_by_session_not_scope():
+    # Review fix: two scopes publishing the same session are one independent unit.
+    expiry = date(2026, 11, 6)
+    trades = [_trade(0, expiry, 100.0), _trade(1, expiry, 50.0)]
+    assert trades[0].entry == trades[1].entry
+    cell = summarize(legs_for(trades), 0.04)
+    assert cell["n_cohorts"] == 1
+
+
+def test_policy_confirmed_uses_matched_hold_and_distinct_sessions():
+    base = date(2026, 10, 1)
+    policy_trades = [_trade(i, base + timedelta(days=20 + i), 500.0) for i in range(8)]
+    hold_trades = [_trade(i, base + timedelta(days=20 + i), -500.0) for i in range(8)]
+    walk_policy = {"folds": [], "policy_trades": {"R1_stop2": policy_trades}}
+    walk_hold = {"oos_cohorts": list(range(8)), "oos_trades": hold_trades}
+    cells = _policy_wf_cells(walk_policy, walk_hold, hold_trades=hold_trades)
+    assert cells["R1_stop2"]["chosen_folds"] == 8
+    assert cells["R1_stop2"]["n_hold_matched"] == 8
+    assert cells["R1_stop2"]["confirmed"] is True
+    # Without matched hold evidence a policy can never confirm.
+    cells_unmatched = _policy_wf_cells(walk_policy, walk_hold)
+    assert cells_unmatched["R1_stop2"]["confirmed"] is False
 
 
 def test_policy_exit_early_resolves_future_expiry_on_trigger():

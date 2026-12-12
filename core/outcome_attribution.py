@@ -348,6 +348,30 @@ def owner_summary(outcomes) -> dict:
     }
 
 
+# ── Realized premium split (Phoenix P2) ──────────────────────────────────
+
+
+def realized_exposure(gross_premium_pnl, realized_in, realized_out, realized_fees) -> dict:
+    """Expose the already-computed realized split only when a tranche is
+    measured; unknown stays None, never zero."""
+    measured = gross_premium_pnl is not None
+    return {
+        "realized_premium_in_dollars": realized_in if measured else None,
+        "realized_premium_out_dollars": realized_out if measured else None,
+        "realized_fees_dollars": realized_fees if measured else None,
+    }
+
+
+def realized_split_totals(records) -> dict:
+    """Sum realized split fields over measured records; None when none measured."""
+    keys = ("realized_premium_in_dollars", "realized_premium_out_dollars", "realized_fees_dollars")
+    out = {}
+    for key in keys:
+        values = [r[key] for r in records if isinstance(r, dict) and r.get(key) is not None]
+        out[key] = sum(values) if values else None
+    return out
+
+
 # ── Cash-movement classification ─────────────────────────────────────────
 
 

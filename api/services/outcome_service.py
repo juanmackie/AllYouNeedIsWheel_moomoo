@@ -64,6 +64,8 @@ from core.outcome_attribution import (
     owner_efficiency,
     owner_summary,
     parse_timestamp,
+    realized_exposure,
+    realized_split_totals,
     slippage_dollars,
 )
 from core.utils import account_now, market_now, market_wall_clock, safe_float
@@ -969,7 +971,6 @@ def _build_record(
         gross_premium_pnl = realized_premium_in - realized_premium_out
         net_pnl = gross_premium_pnl - realized_fees
         status = "open" if open_contracts > 0 else "measured"
-
     return {
         "identity": "|".join([ticker, expiration, option_type, f"{strike:g}"]),
         "ticker": ticker,
@@ -995,6 +996,7 @@ def _build_record(
         "fees_total": fees_total,
         "gross_premium_pnl": gross_premium_pnl,  # realized option-leg gross (before fees)
         "net_pnl": net_pnl,  # realized option-leg net (after fees); None while unclosed/unknown
+        **realized_exposure(gross_premium_pnl, realized_premium_in, realized_premium_out, realized_fees),
         "outcome_status": status,
         "lifecycle_status": lifecycle_status,
         "assignment_evidence": assignment_evidence,
@@ -1082,6 +1084,7 @@ def aggregate_group(records) -> dict:
         "avg_slippage_per_contract": _mean([r.get("slippage_per_contract") for r in evidenced]),
         "fees_total_known": fees_known_sum,
         "fees_unknown_count": fees_unknown_count,
+        **realized_split_totals(realized),
     }
 
 
@@ -1188,19 +1191,14 @@ class OutcomeService:
         Reads local SQLite only (fills + published run snapshots + owner-taken
         links); never gates on live OpenD and never touches the ranking path.
         """
-        fills = self._db.get_fills(
-            env=env,
-            account_id=account_id,
-            security_type="OPT",
-            limit=max(1, int(fill_limit)),
-        )
-        stock_fills = self._db.get_fills(
-            env=env,
-            account_id=account_id,
-            security_type="STK",
-            limit=max(1, int(fill_limit)),
-        )
-        snapshots = self._db.get_run_snapshots(env=env, account_id=account_id, limit=max(1, int(snapshot_limit)))
+        fill_limit = max(1, int(fill_limit))
+        snapshot_limit = max(1, int(snapshot_limit))
+        fills = self._db.get_fills(env=env, account_id=account_id, security_type="OPT", limit=fill_limit + 1)
+        fill_truncated, fills = len(fills) > fill_limit, fills[:fill_limit]
+        stock_fills = self._db.get_fills(env=env, account_id=account_id, security_type="STK", limit=fill_limit + 1)
+        fill_truncated, stock_fills = fill_truncated or len(stock_fills) > fill_limit, stock_fills[:fill_limit]
+        snapshots = self._db.get_run_snapshots(env=env, account_id=account_id, limit=snapshot_limit + 1)
+        snapshot_truncated, snapshots = len(snapshots) > snapshot_limit, snapshots[:snapshot_limit]
         taken_links = read_taken_links(self._db, env, account_id)
         link_suggestions = build_link_suggestions(snapshots, fills, taken_links=taken_links)
         dte_comparisons = build_dte_comparisons(snapshots, fills)
@@ -1227,6 +1225,8 @@ class OutcomeService:
 
         return {
             "generated_at": account_now().isoformat(),
+            "snapshot_truncated": snapshot_truncated,
+            "fill_truncated": fill_truncated,
             "taken_link_count": len(taken_links),
             "link_suggestions": link_suggestions,
             "dte_comparisons": dte_comparisons,

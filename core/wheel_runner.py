@@ -153,6 +153,24 @@ def resolve_account(conn, config: dict) -> str:
     return sim_accounts[0]["acc_id"]
 
 
+def _snapshot_funnel(result: dict) -> dict:
+    """Signal funnel already computed by the recommendation engine (Phoenix P3).
+
+    Keys the engine did not produce stay absent (unknown), never fabricated
+    as zero; lane counts are emitted only when the engine produced the lane.
+    """
+    funnel = {key: result[key] for key in ("total_scored", "blocked_reason_counts", "scan_coverage") if key in result}
+    if "blocked_signals" in result:
+        funnel["blocked_signals"] = len(result.get("blocked_signals") or [])
+    if "watchlist_csps" in result:
+        funnel["csp_picks"] = len((result.get("watchlist_csps") or {}).get("signals", []) or [])
+    if "covered_calls" in result:
+        funnel["covered_calls"] = len((result.get("covered_calls") or {}).get("signals", []) or [])
+    if "signals" in result:
+        funnel["signals"] = len(result.get("signals") or [])
+    return funnel
+
+
 class WheelRunner:
     """Runs the wheel engine and publishes immutable snapshots."""
 
@@ -491,6 +509,7 @@ class WheelRunner:
         )
         for action in actions:
             action["evidence"] = {"run_id": run.run_id, "policy": evidence["policy"]["preset"]}
+        funnel = _snapshot_funnel(result)
         return WheelRunSnapshot(
             run=run,
             portfolio=portfolio,
@@ -512,6 +531,7 @@ class WheelRunner:
             deployment_plan=deployment,
             next_actions=tuple(actions),
             evidence=evidence,
+            funnel=funnel,
         )
 
     def latest(self) -> WheelRunSnapshot | None:

@@ -208,6 +208,7 @@ def format_recommendation(option: dict, rank: int = 0) -> dict:
         "max_contracts": option.get("max_contracts"),
         "recommended_contracts": option.get("recommended_contracts", wd.get("recommended_contracts", 0)),
         "existing_position": option.get("existing_position", 0),
+        "existing_exposure_contracts": option.get("existing_exposure_contracts", 0),
         "profile_type": option.get("profile_type"),
         "stock_price": option.get("stock_price"),
         "avg_cost": option.get("avg_cost"),
