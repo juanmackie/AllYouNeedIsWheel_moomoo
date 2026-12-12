@@ -158,8 +158,14 @@ def _snapshot_funnel(result: dict) -> dict:
 
     Keys the engine did not produce stay absent (unknown), never fabricated
     as zero; lane counts are emitted only when the engine produced the lane.
+    Containers are copied so later mutation of the scan result cannot alter a
+    published snapshot.
     """
-    funnel = {key: result[key] for key in ("total_scored", "blocked_reason_counts", "scan_coverage") if key in result}
+    funnel = {
+        key: (dict(result[key]) if isinstance(result[key], dict) else result[key])
+        for key in ("total_scored", "blocked_reason_counts", "scan_coverage")
+        if key in result
+    }
     if "blocked_signals" in result:
         funnel["blocked_signals"] = len(result.get("blocked_signals") or [])
     if "watchlist_csps" in result:

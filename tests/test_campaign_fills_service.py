@@ -459,7 +459,8 @@ def test_wheel_runner_fill_provider_pulls_fills_through_app_connection(tmp_path)
         connection = _broker(deals=[_deal("D1", "O1")])
         helper = Mock()
         options = Mock()
-        options._ensure_connection.return_value = connection
+        # The composition root calls the public seam (api/__init__.py:484).
+        options.ensure_connection.return_value = connection
         options.portfolio_context_helper = helper
         with app.app_context():
             store = app.extensions.setdefault(_SERVICE_EXT_KEY, {})

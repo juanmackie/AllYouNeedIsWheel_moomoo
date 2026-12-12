@@ -301,6 +301,10 @@ def test_cli_uses_readonly_database_and_cached_prices_and_writes_labeled_reports
     assert report["wheel_lifecycles"]["paths"][0]["pnl_by_slippage"]["0.0"] == pytest.approx(596.05)
     assert report["wheel_lifecycles"]["paths"][0]["fees"]["calibrated"] is False
     assert report["verdict"]["verdict"] == "inconclusive"
+    # Phoenix P4/P8: R7's own gate must reach the artefact, not just be computed.
+    assert report["r7_walk_forward"]["verdict"]["verdict"] == "inconclusive"
+    assert report["r7_walk_forward"]["confirmed"] is False
+    assert set(report["r7_walk_forward"]["oos"])  # per-cell OOS evidence present
     markdown = (out / "report.md").read_text(encoding="utf-8")
     assert "Wheel lifecycles (SIMULATED; measurement only)" in markdown
     assert "called_away" in markdown

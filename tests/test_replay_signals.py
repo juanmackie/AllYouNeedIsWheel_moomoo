@@ -357,6 +357,21 @@ def test_walk_forward_skips_fold_without_two_training_cohorts():
     assert result["folds"][1]["status"] == "skipped_insufficient_training"
 
 
+def test_walk_forward_counts_scopes_sharing_a_session_once():
+    s1, s2 = date(2026, 10, 5), date(2026, 10, 12)
+    trades = {
+        "R1_current": [_trade(0, date(2026, 10, 9), 100.0), _trade(1, date(2026, 10, 9), 100.0)],
+        "R2_no_tail_gate": [],
+        "R3_low_delta": [],
+        "R4_model_ev": [],
+    }
+    result = walk_forward([s1, s2], trades, cohort_sessions={0: s1, 1: s1})
+    fold = result["folds"][1]
+    # Two scopes of one session are one independent training unit, not two.
+    assert fold["training_cohorts"] == 1
+    assert fold["status"] == "skipped_insufficient_training"
+
+
 def test_verdict_is_inconclusive_below_eight_oos_cohorts_even_when_positive():
     result = verdict(oos_cohorts=5, ci=[0.001, 0.002], diff_pool=0.001, diff_spy=0.001)
     assert result["verdict"] == "inconclusive"

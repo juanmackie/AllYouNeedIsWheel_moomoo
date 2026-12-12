@@ -363,12 +363,19 @@ def realized_exposure(gross_premium_pnl, realized_in, realized_out, realized_fee
 
 
 def realized_split_totals(records) -> dict:
-    """Sum realized split fields over measured records; None when none measured."""
+    """Sum realized split fields only when every record is measured.
+
+    A partial sum presented as a total would overstate coverage, so if any
+    record lacks a key the result for that key is None (unknown), never a
+    subset sum.
+    """
     keys = ("realized_premium_in_dollars", "realized_premium_out_dollars", "realized_fees_dollars")
+    rows = [r for r in records if isinstance(r, dict)]
     out = {}
     for key in keys:
-        values = [r[key] for r in records if isinstance(r, dict) and r.get(key) is not None]
-        out[key] = sum(values) if values else None
+        values = [r.get(key) for r in rows]
+        measured = [v for v in values if v is not None]
+        out[key] = sum(measured) if measured and len(measured) == len(values) else None
     return out
 
 

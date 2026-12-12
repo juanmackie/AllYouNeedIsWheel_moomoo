@@ -567,7 +567,7 @@ class WheelRunSnapshot:
             "deployment_plan": dict(self.deployment_plan or {}),
             "next_actions": list(self.next_actions),
             "evidence": dict(self.evidence or {}),
-            "funnel": dict(self.funnel or {}),
+            "funnel": {k: (dict(v) if isinstance(v, dict) else v) for k, v in (self.funnel or {}).items()},
         }
 
 

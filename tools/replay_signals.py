@@ -1005,7 +1005,7 @@ def portfolio_ledger(trades: list[Trade], initial_cash: float, slippage: float =
     intra-trade drawdown. Unknown (never zero) when starting cash is unknown.
     """
     if not initial_cash or initial_cash <= 0:
-        return {"status": "unknown", "reason": "no starting cash in first cohort snapshot"}
+        return {"status": "unknown", "version": "cash_ledger_v1", "reason": "no starting cash in first cohort snapshot"}
     free = float(initial_cash)
     open_trades: list[tuple[date, float, float]] = []  # (release day, capital, pnl)
     accepted = rejected = 0
@@ -1039,6 +1039,7 @@ def portfolio_ledger(trades: list[Trade], initial_cash: float, slippage: float =
         free += capital
     return {
         "status": "ok",
+        "version": "cash_ledger_v1",  # not a portfolio simulator: no daily marks or benchmarks
         "initial_cash": round(float(initial_cash), 2),
         "final_equity": round(equity, 2),
         "peak_reserved": round(peak_reserved, 2),
@@ -1102,21 +1103,39 @@ def _diff(a: float | None, b: float | None) -> float | None:
 # ---------------------------------------------------------------- walk-forward and verdict
 
 
-def walk_forward(entries: list[date], trades_by_rule: dict, rules: tuple = WF_RULES) -> dict:
-    """Pick one rule per test cohort from purged, base-case training trades; apply it to the test cohort.
+def walk_forward(
+    entries: list[date], trades_by_rule: dict, rules: tuple = WF_RULES, cohort_sessions: dict[int, date] | None = None
+) -> dict:
+    """Pick one rule per test session from purged, base-case training trades; apply it to that session.
+
+    `entries` are distinct entry sessions. `cohort_sessions` maps cohort index →
+    session so account scopes sharing a session count once (one independent unit)
+    instead of weighting multi-scope sessions more. Without it, cohort indexes
+    are assumed to equal session ranks (legacy single-scope callers).
 
     `rules` extends the candidate set (used for the policy walk-forward; the hold walk keeps
     WF_RULES). Policy candidates resolve early on observed trigger bars, so their test cohorts
     resolve before expiry — this is what lets the OOS promotion gate advance.
     """
-    folds, oos_trades, oos_cohorts = [], [], []
+    session_rank = {entry: k for k, entry in enumerate(entries)}
+
+    def rank(trade: Trade) -> int:
+        if cohort_sessions is None:
+            return trade.cohort
+        return session_rank.get(cohort_sessions.get(trade.cohort), -1)
+
+    folds, oos_trades, oos_cohorts, oos_sessions = [], [], [], set()
     policy_trades: dict[str, list[Trade]] = {rule: [] for rule in rules if rule not in WF_RULES}
     for k, entry in enumerate(entries):
         train = {
-            rule: [t for t in trades_by_rule.get(rule, []) if t.cohort < k and t.entry + timedelta(days=t.days) < entry]
+            rule: [t for t in trades_by_rule.get(rule, []) if rank(t) < k and t.entry + timedelta(days=t.days) < entry]
             for rule in rules
         }
-        train_cohorts = {t.cohort for trades in train.values() for t in trades}
+        train_cohorts = {
+            (cohort_sessions.get(t.cohort, t.cohort) if cohort_sessions else t.cohort)
+            for trades in train.values()
+            for t in trades
+        }
         fold = {
             "test_cohort": k,
             "entry": entry.isoformat(),
@@ -1132,13 +1151,14 @@ def walk_forward(entries: list[date], trades_by_rule: dict, rules: tuple = WF_RU
             folds.append({**fold, "status": "skipped_no_eligible_rule"})
             continue
         chosen = max(eligible, key=lambda rule: (scores[rule], -rules.index(rule)))
-        test = [t for t in trades_by_rule.get(chosen, []) if t.cohort == k]
+        test = [t for t in trades_by_rule.get(chosen, []) if rank(t) == k]
         oos_trades.extend(test)
-        # Only cohorts with a resolved test trade join the POOL/SPY comparison set.
+        # Only sessions with a resolved test trade join the POOL/SPY comparison set.
         if test:
-            oos_cohorts.append(k)
+            oos_cohorts.extend(sorted({t.cohort for t in test}))
             if chosen in policy_trades:
                 policy_trades[chosen].extend(test)
+            oos_sessions.add(entry)
         folds.append(
             {
                 **fold,
@@ -1153,7 +1173,7 @@ def walk_forward(entries: list[date], trades_by_rule: dict, rules: tuple = WF_RU
         "folds": folds,
         "oos_trades": oos_trades,
         "oos_cohorts": oos_cohorts,
-        "oos_sessions": len({entries[k] for k in oos_cohorts}),
+        "oos_sessions": len(oos_sessions),
         "policy_trades": policy_trades,
     }
 
@@ -1423,6 +1443,12 @@ def build_report(**parts) -> dict:
             "oos": oos,
         },
         "verdict": verdict_result,
+        "r7_walk_forward": {
+            "verdict": parts.get("r7_verdict"),
+            "confirmed": bool((parts.get("r7_verdict") or {}).get("confirmed")),
+            "oos_cohorts": parts.get("r7_oos_cohorts"),
+            "oos": parts.get("r7_oos", {}),
+        },
         "portfolio_ledger": parts.get("portfolio_ledger", {}),
         "owner_fill_check": parts["fill_check"],
         "price_check": parts["price_check"],
@@ -1858,7 +1884,19 @@ def main(argv: list[str] | None = None) -> int:
     price_check = _yf_check(store.cache, symbols, window_start, today) if args.yf_check else {"enabled": False}
     last_date = spy.dates[-1]
     result = replay(cohorts, prices, fees, leveraged, last_date)
-    walk = walk_forward([c.entry for c in cohorts], result["trades"])
+    sessions = sorted({c.entry for c in cohorts})
+    cohort_sessions = {c.idx: c.entry for c in cohorts}
+    walk = walk_forward(sessions, result["trades"], cohort_sessions=cohort_sessions)
+    # Phoenix P4/P8: R7 gets its own walk-forward so it has a real promotion path
+    # without changing the frozen R1..R4 challenger set or their verdict.
+    walk_r7 = walk_forward(
+        sessions, result["trades"], rules=("R1_current", "R7_netfee"), cohort_sessions=cohort_sessions
+    )
+    r7_oos = oos_cells(
+        walk_r7["oos_trades"], result["trades"]["POOL"], walk_r7["oos_cohorts"], result["trades"]["POOL_ALL"]
+    )
+    r7_base = r7_oos[_cell_key(BASE_SLIPPAGE, BASE_RATE)]
+    r7_verdict = verdict(r7_base["n_cohorts"], r7_base["ci_90"], r7_base["diff_vs_pool"], r7_base["diff_vs_spy"])
     # Policy candidates = trigger-resolved settled trades (expired cohorts) plus
     # early-resolved unexpired trades; hold stays in result["trades"].
     walk_policy_trades = dict(result["trades"])
@@ -1867,9 +1905,10 @@ def main(argv: list[str] | None = None) -> int:
         inner = result["policies"]["trades"]["R1_current"].get(policy[len("R1_") :], [])
         walk_policy_trades[policy] = inner + result["wf_policies"]["trades"].get(policy, [])
     walk_policy = walk_forward(
-        [c.entry for c in cohorts],
+        sessions,
         walk_policy_trades,
         rules=WF_RULES + WF_POLICY_RULES,
+        cohort_sessions=cohort_sessions,
     )
     report = build_report(
         inputs={
@@ -1902,6 +1941,9 @@ def main(argv: list[str] | None = None) -> int:
         walk_forward=walk,
         oos=oos_cells(walk["oos_trades"], result["trades"]["POOL"], walk["oos_cohorts"], result["trades"]["POOL_ALL"]),
         policy_wf=_policy_wf_cells(walk_policy, walk, hold_trades=result["policies"]["trades"]["R1_current"]["hold"]),
+        r7_verdict=r7_verdict,
+        r7_oos=r7_oos,
+        r7_oos_cohorts=walk_r7["oos_sessions"],
         wf_policies=result["wf_policies"],
         fill_check=owner_fill_check(fills, cohorts, list(spy.dates)),
         price_check=price_check,

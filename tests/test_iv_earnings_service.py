@@ -913,8 +913,11 @@ class TestWheelRunnerEventContextHook(unittest.TestCase):
         from core.wheel_runner import WheelRunner
 
         options = MagicMock()
-        options._ensure_connection.return_value = MagicMock()
-        options._get_portfolio_context.return_value = {
+        # Public seams the runner actually calls (core/wheel_runner.py: ensure_connection,
+        # get_portfolio_context). Stubbing private aliases left MagicMock returns that
+        # aborted the refresh before these assertions could run.
+        options.ensure_connection.return_value = MagicMock()
+        options.get_portfolio_context.return_value = {
             "positions": {"AAPL": {}, "MSFT": {}},
             "short_calls": {},
             "short_puts": {},

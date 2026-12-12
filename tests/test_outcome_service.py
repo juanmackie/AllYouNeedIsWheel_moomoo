@@ -622,6 +622,13 @@ class TestAggregateGroup(unittest.TestCase):
         self.assertAlmostEqual(agg["realized_premium_out_dollars"], 30.0)
         self.assertAlmostEqual(agg["realized_fees_dollars"], 2.0)
 
+    def test_realized_split_is_none_when_any_measured_record_lacks_it(self):
+        base = self._records()[0]
+        records = [dict(base), dict(base, realized_premium_in_dollars=None)]
+        agg = aggregate_group(records)
+        self.assertIsNone(agg["realized_premium_in_dollars"])  # partial sum is not a total
+        self.assertAlmostEqual(agg["realized_premium_out_dollars"], 60.0)
+
     def test_empty_group_has_zero_coverage(self):
         agg = aggregate_group([])
         self.assertEqual(agg["sample_size"], 0)

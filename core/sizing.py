@@ -180,6 +180,8 @@ def deployment_plan(
         "cash_budget": round(budget, 2),
         "capital_weighted_return_per_day": round(weighted_return, 8),
         "stress_budget_used_pct": round(stress_budget_used_pct, 2),
+        # The cap covers this plan's new lines only; existing short-book stress is not seeded.
+        "stress_budget_scope": "new_plan_only_excludes_existing_book",
     }
 
 
