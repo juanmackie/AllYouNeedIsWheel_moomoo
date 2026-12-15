@@ -3291,7 +3291,7 @@ class TestCspTailRiskGate(unittest.TestCase):
         self.iv_earnings.get_earnings_info.return_value = {
             "fetch_status": "success",
             "days_to_earnings": 400,
-            "earnings_date": "2028-01-01",
+            "earnings_date": self._earnings_date(400),
         }
         evidence = self._evidence((37, self._exp(37), [self._option(security_type="etf")]))
 
@@ -3349,7 +3349,7 @@ class TestCspTailRiskGate(unittest.TestCase):
         self.iv_earnings.get_earnings_info.return_value = {
             "fetch_status": "success",
             "days_to_earnings": 400,
-            "earnings_date": "2028-01-01",
+            "earnings_date": self._earnings_date(400),
         }
         picks = self._score("AAPL", self._evidence((37, self._exp(37), [self._option()])))
 

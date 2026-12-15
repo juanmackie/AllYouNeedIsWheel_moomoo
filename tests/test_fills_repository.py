@@ -64,26 +64,49 @@ class TestFillsRepository(unittest.TestCase):
             conn.close()
 
     def test_migration_from_v9_is_idempotent_and_additive(self):
-        # Simulate an existing v9 database, then migrate forward.
+        # Build a genuine v9 shape: remove every object added by v10-v13, then
+        # migrate forward twice. A version stamp alone would re-test nothing.
         self.db.close()
         close_connection_pool(self.db_path)
         conn = sqlite3.connect(self.db_path)
-        conn.execute("PRAGMA user_version = 9")
-        conn.commit()
-        conn.close()
+        try:
+            conn.execute("DROP TABLE IF EXISTS option_fills")
+            conn.execute("DROP TABLE IF EXISTS account_cash_flows")
+            conn.execute("DROP TABLE IF EXISTS option_contracts")
+            conn.execute("ALTER TABLE earnings_calendar DROP COLUMN ex_dividend_date")
+            conn.execute("ALTER TABLE iv_history DROP COLUMN strike")
+            conn.execute(
+                "INSERT INTO earnings_calendar (ticker, earnings_date, last_updated, fetch_status) "
+                "VALUES ('AAPL', '2026-08-01', '2026-07-01 00:00:00', 'success')"
+            )
+            conn.execute("PRAGMA user_version = 9")
+            conn.commit()
+        finally:
+            conn.close()
 
         migrate_database(self.db_path)
+        migrate_database(self.db_path)  # idempotent second pass
 
         conn = sqlite3.connect(self.db_path)
         try:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             self.assertEqual(version, 13)
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertIn("option_fills", tables)
+            self.assertIn("account_cash_flows", tables)
+            self.assertIn("option_contracts", tables)
             cols = {row[1] for row in conn.execute("PRAGMA table_info(option_fills)")}
             self.assertIn("fill_id", cols)
             self.assertIn("fees", cols)
-            # v11: ex-dividend column is added to the earnings calendar too.
+            # v11/v12: event and IV columns are added to existing tables.
             earnings_cols = {row[1] for row in conn.execute("PRAGMA table_info(earnings_calendar)")}
             self.assertIn("ex_dividend_date", earnings_cols)
+            iv_cols = {row[1] for row in conn.execute("PRAGMA table_info(iv_history)")}
+            self.assertIn("strike", iv_cols)
+            # Existing rows survive the migration.
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM earnings_calendar WHERE ticker = 'AAPL'").fetchone()[0], 1
+            )
         finally:
             conn.close()
 

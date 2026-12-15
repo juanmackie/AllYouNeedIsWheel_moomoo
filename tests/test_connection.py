@@ -400,6 +400,9 @@ class TestMoomooConnectionMethods(unittest.TestCase):
 
         self.assertTrue(result)
         self.assertTrue(conn._connected)
+        from core.context_factory import QueryOnlyTradeContext
+
+        self.assertIsInstance(conn.trd_ctx, QueryOnlyTradeContext)
         mock_quote_class.assert_called_once_with(host="127.0.0.1", port=11111)
         mock_trd_class.assert_called_once()
 
