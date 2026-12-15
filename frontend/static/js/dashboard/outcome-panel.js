@@ -99,7 +99,7 @@ function renderTotals(totals) {
     el.appendChild(metricCell('Signals', '0', 'ft-td-mute'));
     return;
   }
-  const coverage = Number(totals.coverage_pct);
+  const coverage = _optNum(totals.coverage_pct);
   const efficiency = _optNum(totals.owner_efficiency);
   const avgSlippage = _optNum(totals.avg_slippage_per_contract);
   const netDollars = _optNum(totals.net_dollars);
@@ -131,7 +131,7 @@ function renderTotals(totals) {
 
 function groupRow(group) {
   const efficiency = _optNum(group.owner_efficiency);
-  const coverage = Number(group.coverage_pct);
+  const coverage = _optNum(group.coverage_pct);
   const netDollars = _optNum(group.net_dollars);
   const row = document.createElement('tr');
   const addCell = (text, className = '') => {

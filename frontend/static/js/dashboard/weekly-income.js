@@ -63,17 +63,29 @@ function row(position) {
 
 function updateSummary(positions, unavailable = false) {
   if (!_summaryEls) return;
-  const totalIncome = positions.reduce((s, p) => s + (p.income || 0), 0);
-  const totalQty = positions.reduce((s, p) => s + Math.abs(p.position || 0), 0);
+  // Unknown income stays unknown: a partial sum is labelled, never passed off
+  // as the full weekly total.
+  const known = positions.filter(p => p.income != null && Number.isFinite(Number(p.income)));
+  const partial = known.length !== positions.length;
+  const totalIncome = known.reduce((s, p) => s + Number(p.income), 0);
+  const totalQty = known.reduce((s, p) => s + Math.abs(p.position || 0), 0);
   const putNotional = positions
     .filter(p => ['P', 'PUT'].includes(p.option_type))
     .reduce((s, p) => s + (p.strike || 0) * 100 * Math.abs(p.position || 0), 0);
   const avgPremium = totalQty > 0 ? totalIncome / totalQty : 0;
 
   // unavailable: data failed to load — show the em-dash, never a bogus zero.
-  if (_summaryEls.total) _summaryEls.total.textContent = unavailable ? '—' : formatCurrency(totalIncome);
+  if (_summaryEls.total) {
+    _summaryEls.total.textContent = unavailable
+      ? '—'
+      : partial
+        ? `${formatCurrency(totalIncome)} (partial)`
+        : formatCurrency(totalIncome);
+  }
   if (_summaryEls.count) _summaryEls.count.textContent = unavailable ? '—' : positions.length;
-  if (_summaryEls.avgPremium) _summaryEls.avgPremium.textContent = unavailable ? '—' : formatCurrency(avgPremium);
+  if (_summaryEls.avgPremium) {
+    _summaryEls.avgPremium.textContent = unavailable || partial ? '—' : formatCurrency(avgPremium);
+  }
   if (_summaryEls.notional) _summaryEls.notional.textContent = unavailable ? '—' : formatCurrency(putNotional);
 }
 

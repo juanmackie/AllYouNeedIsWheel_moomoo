@@ -3,14 +3,17 @@
  * with origin labels, add/remove, and scan-feasibility notice. The union is
  * loaded when the disclosure is first opened (see dashboard-init.js).
  */
-import { escapeHtml } from '../utils/formatters.js';
+import { showAlert } from '../utils/alerts.js';
 
 let _watchlistData = null;
 
 function originBadge(origin) {
     const labels = { moomoo: 'Moomoo', app: 'App', config: 'Config' };
     const classes = { moomoo: 'bg-primary', app: 'bg-success', config: 'bg-secondary' };
-    return `<span class="badge ${classes[origin] || 'bg-secondary'}">${escapeHtml(labels[origin] || origin)}</span>`;
+    const badge = document.createElement('span');
+    badge.className = `badge ${classes[origin] || 'bg-secondary'}`;
+    badge.textContent = labels[origin] || origin;
+    return badge;
 }
 
 export async function loadWatchlist() {
@@ -30,22 +33,36 @@ export async function loadWatchlist() {
             `Moomoo ${(counts.moomoo || []).length}, App ${(counts.app || []).length}, ` +
             `Config ${(counts.config || []).length})`;
 
-        tagsEl.innerHTML = '';
+        tagsEl.replaceChildren();
         union.forEach((item) => {
+            const origins = item.origins || [];
             const tag = document.createElement('span');
             tag.className = 'badge bg-light text-dark border d-inline-flex align-items-center gap-1';
-            tag.innerHTML =
-                `<span>${escapeHtml(item.ticker)}</span>` +
-                item.origins.map(originBadge).join('') +
-                (item.origins.includes('app')
-                    ? `<button type="button" class="btn-close btn-close-sm ms-1" style="font-size:0.55rem" ` +
-                      `aria-label="Remove ${escapeHtml(item.ticker)}" data-remove="${escapeHtml(item.ticker)}"></button>`
-                    : '');
+            const label = document.createElement('span');
+            label.textContent = item.ticker;
+            tag.appendChild(label);
+            origins.forEach((origin) => tag.appendChild(originBadge(origin)));
+            if (origins.includes('app')) {
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'btn-close btn-close-sm ms-1';
+                remove.style.fontSize = '0.55rem';
+                remove.setAttribute('aria-label', `Remove ${item.ticker}`);
+                remove.dataset.remove = item.ticker;
+                tag.appendChild(remove);
+            }
             tagsEl.appendChild(tag);
         });
         tagsEl.querySelectorAll('[data-remove]').forEach((btn) => {
             btn.addEventListener('click', async () => {
-                await fetch(`/api/watchlist/${encodeURIComponent(btn.dataset.remove)}`, { method: 'DELETE' });
+                const resp = await fetch(`/api/watchlist/${encodeURIComponent(btn.dataset.remove)}`, {
+                    method: 'DELETE',
+                });
+                if (!resp.ok) {
+                    const payload = await resp.json().catch(() => ({}));
+                    showAlert(payload.error || `Remove failed (HTTP ${resp.status})`, 'danger');
+                    return;
+                }
                 loadWatchlist();
             });
         });
@@ -70,10 +87,13 @@ export function initWatchlistPanel() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ symbol }),
             });
-            if (resp.ok) {
-                addInput.value = '';
-                loadWatchlist();
+            if (!resp.ok) {
+                const payload = await resp.json().catch(() => ({}));
+                showAlert(payload.error || `Add failed (HTTP ${resp.status})`, 'danger');
+                return;
             }
+            addInput.value = '';
+            loadWatchlist();
         });
     }
     if (refreshBtn && !refreshBtn.dataset.bound) {
