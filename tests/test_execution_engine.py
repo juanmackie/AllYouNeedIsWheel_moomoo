@@ -346,6 +346,28 @@ def test_tripped_kill_switch_blocks_the_cycle_without_broker_calls(broker, ledge
     assert broker.list_calls == 0
 
 
+def test_kill_switch_tripped_mid_cycle_stops_remaining_actions(broker, ledger, monkeypatch):
+    view = snapshot(
+        [
+            action("CLOSE", "AAPL:PUT:150", [leg("AAPL", "PUT", 150.0, PUT_EXP, side="BUY")], kind="close"),
+            action("CLOSE", "MSFT:PUT:100", [leg("MSFT", "PUT", 100.0, PUT_EXP, side="BUY")], kind="close"),
+        ]
+    )
+    executor = engine(broker, ledger)
+    dispatched = []
+
+    def dispatch(_view, act, _cycle):
+        dispatched.append(act["action_id"])
+        ledger.trip_kill_switch(ENV, ACCOUNT, "mid-cycle")
+        return []
+
+    monkeypatch.setattr(executor, "_dispatch", dispatch)
+    report = run(executor, view)
+
+    assert report.status == "halted" and report.killed is True
+    assert len(dispatched) == 1
+
+
 def test_reconciliation_updates_active_orders(ledger, broker):
     intent, created = ledger.reserve_intent(
         env=ENV,

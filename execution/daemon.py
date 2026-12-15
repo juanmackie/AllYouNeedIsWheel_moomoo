@@ -413,6 +413,10 @@ class ExecutionDaemon:
         self._write_heartbeat(report, running=True)
         return report
 
+    def mark_stopped(self, report: CycleReport | None = None) -> None:
+        """Record that this process is no longer running (one-shot finalization)."""
+        self._write_heartbeat(report, running=False)
+
     def _snapshot(self, now_et: datetime) -> dict | None:
         snapshot = self.snapshot_provider()
         if self.refresh_provider is None or not needs_refresh(snapshot, now_et):
