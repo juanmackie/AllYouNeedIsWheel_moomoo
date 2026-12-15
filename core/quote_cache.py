@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from core.utils import is_market_open, market_now
 
@@ -82,6 +82,9 @@ class OptionChainCache:
         with self._lock:
             if cache_key in self._chain_cache:
                 cached_data, timestamp = self._chain_cache[cache_key]
+                if self._from_an_earlier_market_date(timestamp):
+                    del self._chain_cache[cache_key]
+                    return None
                 cache_age = time.time() - timestamp
                 if is_market_open():
                     if cache_age < self._chain_ttl:
@@ -93,6 +96,16 @@ class OptionChainCache:
                 del self._chain_cache[cache_key]
         return None
 
+    @staticmethod
+    def _from_an_earlier_market_date(timestamp):
+        """True when a cache entry was captured on a previous US market date.
+
+        After-hours reuse is meant for one closed session; a container that
+        runs for days must not serve Friday's chain on Monday pre-market.
+        """
+        now = market_now()
+        return datetime.fromtimestamp(timestamp, tz=now.tzinfo).date() != now.date()
+
     def cache_option_chain(self, symbol, expiration, right, data):
         cache_key = f"{symbol}_{expiration}_{right}"
         with self._lock:
@@ -103,6 +116,9 @@ class OptionChainCache:
         with self._lock:
             if symbol in self._expiration_cache:
                 cached_data, timestamp = self._expiration_cache[symbol]
+                if self._from_an_earlier_market_date(timestamp):
+                    del self._expiration_cache[symbol]
+                    return None
                 cache_age = time.time() - timestamp
                 if is_market_open():
                     if cache_age < self._expiration_ttl:

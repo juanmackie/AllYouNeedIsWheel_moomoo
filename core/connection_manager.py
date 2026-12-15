@@ -320,7 +320,11 @@ class MoomooConnection:
             return self._account_cache
         try:
             ret, data = self.trd_ctx.get_acc_list()
-            if ret != RET_OK or data is None or getattr(data, "empty", True):
+            if ret != RET_OK or data is None:
+                logger.warning("Could not load available accounts from OpenD: %s", data)
+                self._account_cache = None  # a broker failure is not "no accounts": retry next call
+                return []
+            if getattr(data, "empty", True):
                 self._account_cache = []
                 return self._account_cache
 
@@ -338,22 +342,17 @@ class MoomooConnection:
             return accounts
         except Exception as exc:
             logger.warning(f"Could not load available accounts from OpenD: {exc}")
-            self._account_cache = []
-            return self._account_cache
+            self._account_cache = None
+            return []
+
+    def _find_account(self, predicate):
+        return next((account for account in self.get_available_accounts() if predicate(account)), None)
 
     def _find_account_by_id(self, account_id):
-        if not account_id:
-            return None
-        for account in self.get_available_accounts():
-            if account.get("acc_id") == str(account_id):
-                return account
-        return None
+        return self._find_account(lambda a: a.get("acc_id") == str(account_id)) if account_id else None
 
     def _find_account_by_env(self, trd_env):
-        for account in self.get_available_accounts():
-            if account.get("trd_env") == trd_env:
-                return account
-        return None
+        return self._find_account(lambda a: a.get("trd_env") == trd_env)
 
     def _resolve_portfolio_account(self):
         desired_env = self.portfolio_env
@@ -1065,18 +1064,19 @@ class MoomooConnection:
                 self.last_error = self._format_trade_error("get positions", pos_data, trd_env, account_id)
                 logger.error(self.last_error)
                 return None
+            opt_snaps_dict = {}
             if not pos_data.empty:
                 position_types = pos_data["code"].apply(infer_security_type_from_code)
                 option_positions = pos_data[position_types == "OPT"]
                 if not option_positions.empty:
-                    quote_fetched_at_utc = datetime.now(timezone.utc).isoformat()
-                    opt_ret, opt_snaps = self.quote_ctx.get_market_snapshot(option_positions["code"].tolist())
-                    if opt_ret == RET_OK:
-                        opt_snaps_dict = opt_snaps.set_index("code").to_dict("index")
-                    else:
-                        opt_snaps_dict = {}
-                else:
-                    opt_snaps_dict = {}
+                    try:
+                        self._rate_limiter.check_rate_limit()
+                        opt_ret, opt_snaps = self.quote_ctx.get_market_snapshot(option_positions["code"].tolist())
+                        if opt_ret == RET_OK and opt_snaps is not None:
+                            opt_snaps_dict = opt_snaps.set_index("code").to_dict("index")
+                            quote_fetched_at_utc = datetime.now(timezone.utc).isoformat()
+                    except Exception as exc:  # a bad quote must not discard the position read
+                        logger.warning("Held-option snapshot failed; marks stay unknown: %s", exc)
 
                 for _, pos in pos_data.iterrows():
                     symbol = pos.get("code", "")

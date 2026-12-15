@@ -29,13 +29,15 @@ def _ticker(row):
 
 def _leg(row, side, quantity=None):
     price = safe_float(row.get("ask" if side == "BUY" else "bid"), None)
+    raw_quantity = quantity if quantity is not None else row.get("recommended_contracts")
+    contracts = safe_float(raw_quantity, 1.0)
     return {
         "ticker": _ticker(row),
         "side": side,
         "option_type": row.get("option_type", "CALL"),
         "strike": row.get("strike"),
         "expiration": row.get("expiration"),
-        "quantity": int(quantity if quantity is not None else row.get("recommended_contracts") or 1),
+        "quantity": max(1, int(contracts if contracts is not None else 1.0)),
         "executable_price": price,
         "limit_target": price,
     }

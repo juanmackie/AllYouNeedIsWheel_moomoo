@@ -6,6 +6,7 @@ import os
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, Mock, patch
 
 import pandas as pd
@@ -413,6 +414,21 @@ class TestMoomooConnectionMethods(unittest.TestCase):
         self.assertFalse(result)
         self.assertFalse(conn._connected)
 
+    @patch("core.context_factory.OpenSecTradeContext")
+    @patch("core.context_factory.OpenQuoteContext")
+    def test_connect_trade_context_failure_closes_quote_context(self, mock_quote_class, mock_trd_class):
+        """A half-created connection must not leak the already-open quote context."""
+        mock_quote_ctx = MagicMock()
+        mock_quote_class.return_value = mock_quote_ctx
+        mock_trd_class.side_effect = Exception("trade context unavailable")
+
+        conn = MoomooConnection()
+        result = conn.connect()
+
+        self.assertFalse(result)
+        self.assertFalse(conn._connected)
+        mock_quote_ctx.close.assert_called_once()
+
     @patch("core.context_factory.OpenQuoteContext")
     def test_is_connected_true(self, mock_quote_class):
         """Test is_connected returns True when healthy"""
@@ -588,16 +604,37 @@ class TestMoomooConnectionCaching(unittest.TestCase):
         conn = MoomooConnection(broker_cache_after_hours=True)
         conn._quote_cache.cache_option_chain("AAPL", "20230616", "C", {"chain": "data"})
 
-        old_time = time.time() - 10000
+        fixed = datetime(2026, 5, 25, 22, 0, tzinfo=timezone.utc)  # Monday 6pm ET
+        old_time = (fixed - timedelta(hours=3)).timestamp()
         with conn._quote_cache._lock:
             cache_key = "AAPL_20230616_C"
             data, _ = conn._quote_cache._chain_cache[cache_key]
             conn._quote_cache._chain_cache[cache_key] = (data, old_time)
 
-        with patch("core.quote_cache.is_market_open", return_value=False):
+        with patch("core.quote_cache.market_now", return_value=fixed), patch(
+            "core.quote_cache.is_market_open", return_value=False
+        ):
             result = conn._quote_cache.get_option_chain("AAPL", "20230616", "C")
         self.assertIsNotNone(result)
         self.assertEqual(result, {"chain": "data"})
+
+    def test_broker_cache_after_hours_does_not_serve_previous_market_date(self):
+        """After-hours reuse stops at the market date that cached the data."""
+        MoomooConnection._instances.clear()
+        conn = MoomooConnection(broker_cache_after_hours=True)
+        conn._quote_cache.cache_option_chain("AAPL", "20230616", "C", {"chain": "data"})
+
+        fixed = datetime(2026, 5, 25, 22, 0, tzinfo=timezone.utc)
+        with conn._quote_cache._lock:
+            cache_key = "AAPL_20230616_C"
+            data, _ = conn._quote_cache._chain_cache[cache_key]
+            conn._quote_cache._chain_cache[cache_key] = (data, (fixed - timedelta(days=1)).timestamp())
+
+        with patch("core.quote_cache.market_now", return_value=fixed), patch(
+            "core.quote_cache.is_market_open", return_value=False
+        ):
+            result = conn._quote_cache.get_option_chain("AAPL", "20230616", "C")
+        self.assertIsNone(result)
 
 
 class TestMoomooConnectionExpirationCaching(unittest.TestCase):
@@ -770,6 +807,26 @@ class TestMoomooConnectionDataRetrieval(unittest.TestCase):
         self.assertEqual(position["implied_volatility"], 0.32)
         self.assertEqual(position["bid"], 0.9)
         self.assertEqual(position["ask"], 1.1)
+
+    def test_get_portfolio_keeps_positions_when_option_snapshot_fails(self):
+        """One bad option quote batch must not discard the whole portfolio read."""
+        conn = self._make_connected_conn()
+        acc_data = MagicMock()
+        acc_data.empty = False
+        acc_data.iloc.__getitem__.return_value = self._make_acc_row({"acc_id": "acct-123", "us_cash": 40000})
+        self.mock_trd_ctx.accinfo_query.return_value = (RET_OK, acc_data)
+        code = "US.AAPL261016C00185000"
+        self.mock_trd_ctx.position_list_query.return_value = (
+            RET_OK,
+            pd.DataFrame([{"code": code, "qty": -1, "average_cost": 1.2, "nominal_price": 1.0, "market_val": -100}]),
+        )
+        self.mock_quote_ctx.get_market_snapshot.side_effect = RuntimeError("snapshot batch failed")
+
+        result = conn.get_portfolio()
+
+        self.assertIsNotNone(result)
+        self.assertIn(code, result["positions"])
+        self.assertIsNone(result["positions"][code].get("bid"))
 
     def test_get_portfolio_keeps_cash_and_buying_power_separate(self):
         conn = self._make_connected_conn()
@@ -1283,6 +1340,18 @@ class TestMoomooConnectionAccountResolution(unittest.TestCase):
             mock_data.to_dict.return_value = accounts
             mock_trd.get_acc_list.return_value = (RET_OK, mock_data)
         return mock_trd
+
+    def test_account_list_failure_is_not_cached(self):
+        """A broker failure must not be remembered as 'no accounts'."""
+        conn = MoomooConnection()
+        mock_trd = MagicMock()
+        mock_trd.get_acc_list.side_effect = RuntimeError("OpenD busy")
+        conn.trd_ctx = mock_trd
+
+        self.assertEqual(conn.get_available_accounts(), [])
+        self.assertIsNone(conn._account_cache)
+        self.assertEqual(conn.get_available_accounts(), [])
+        self.assertEqual(mock_trd.get_acc_list.call_count, 2)
 
     def test_resolve_portfolio_account_with_id_matched(self):
         conn = MoomooConnection(account_id="12345", portfolio_env="REAL")

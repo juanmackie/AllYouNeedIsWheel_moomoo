@@ -100,10 +100,19 @@ def create_contexts(host, port, security_firm):
         tuple: (quote_ctx, trd_ctx)
     """
     quote_ctx = OpenQuoteContext(host=host, port=port)
-    raw_trd_ctx = OpenSecTradeContext(
-        host=host,
-        port=port,
-        filter_trdmarket=TrdMarket.NONE,
-        security_firm=security_firm,
-    )
+    try:
+        raw_trd_ctx = OpenSecTradeContext(
+            host=host,
+            port=port,
+            filter_trdmarket=TrdMarket.NONE,
+            security_firm=security_firm,
+        )
+    except Exception:
+        # The quote context is already open. Close it before re-raising, or
+        # every failed reconnect leaks a context and its socket.
+        try:
+            quote_ctx.close()
+        except Exception:
+            logger.debug("Failed to close orphaned quote context", exc_info=True)
+        raise
     return quote_ctx, QueryOnlyTradeContext(raw_trd_ctx)
