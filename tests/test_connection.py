@@ -614,8 +614,9 @@ class TestMoomooConnectionCaching(unittest.TestCase):
             data, _ = conn._quote_cache._chain_cache[cache_key]
             conn._quote_cache._chain_cache[cache_key] = (data, old_time)
 
-        with patch("core.quote_cache.market_now", return_value=fixed), patch(
-            "core.quote_cache.is_market_open", return_value=False
+        with (
+            patch("core.quote_cache.market_now", return_value=fixed),
+            patch("core.quote_cache.is_market_open", return_value=False),
         ):
             result = conn._quote_cache.get_option_chain("AAPL", "20230616", "C")
         self.assertIsNotNone(result)
@@ -633,8 +634,9 @@ class TestMoomooConnectionCaching(unittest.TestCase):
             data, _ = conn._quote_cache._chain_cache[cache_key]
             conn._quote_cache._chain_cache[cache_key] = (data, (fixed - timedelta(days=1)).timestamp())
 
-        with patch("core.quote_cache.market_now", return_value=fixed), patch(
-            "core.quote_cache.is_market_open", return_value=False
+        with (
+            patch("core.quote_cache.market_now", return_value=fixed),
+            patch("core.quote_cache.is_market_open", return_value=False),
         ):
             result = conn._quote_cache.get_option_chain("AAPL", "20230616", "C")
         self.assertIsNone(result)

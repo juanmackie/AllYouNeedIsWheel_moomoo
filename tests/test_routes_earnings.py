@@ -49,6 +49,7 @@ class TestEarningsRoutes(unittest.TestCase):
     @patch("api.routes.earnings.get_service")
     def test_refresh_all_earnings(self, mock_get_service, mock_probe, _mock_limit):
         mock_probe.return_value = {"status": "connected"}
+
         def _service(name):
             if name == "ivearnings":
                 service = MagicMock()
