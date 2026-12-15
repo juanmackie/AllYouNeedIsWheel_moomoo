@@ -328,7 +328,7 @@ class WatchlistManager:
         sources["config"] = list(self.config.get("watchlist", []) or [])
         return sources
 
-    def get_effective_watchlist_with_origins(self, growth_mode_config=None, portfolio_context=None):
+    def get_effective_watchlist_with_origins(self, growth_mode_config=None, portfolio_context=None, sources=None):
         """Return the canonical merged union with per-ticker origin labels.
 
         Returns a list of dicts: {"ticker": str, "origins": [str, ...],
@@ -339,7 +339,8 @@ class WatchlistManager:
         """
         from core.ticker_utils import canonical_underlying
 
-        sources = self.get_watchlist_sources()
+        if sources is None:
+            sources = self.get_watchlist_sources()
         merged: dict[str, list[str]] = {}
         for origin, tickers in sources.items():
             for raw in tickers:

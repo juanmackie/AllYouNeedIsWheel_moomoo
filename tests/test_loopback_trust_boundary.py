@@ -40,6 +40,10 @@ class TestLoopbackHost(unittest.TestCase):
             "127.0.0.1.evil.com",
             "10.0.0.5",
             "not-a-host",
+            "127.0.0.1:8000@evil.com",
+            "127.0.0.1:notaport.evil.com",
+            "[::1]:notaport",
+            "::1:8000",
         ):
             with self.subTest(host=host):
                 self.assertFalse(is_loopback_host(host), host)

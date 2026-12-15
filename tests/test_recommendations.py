@@ -2412,6 +2412,37 @@ class TestRecommendationEngineSignalFields(unittest.TestCase):
         self.assertTrue(call_signals)
         self.assertTrue(all(rec["max_contracts"] == 2 for rec in call_signals))
 
+    def test_covered_call_scan_excludes_only_its_own_short_calls(self):
+        """Two holdings: each CC scan excludes its own calls, not the last ticker's."""
+        self.mock_portfolio_context_provider.get_portfolio_context.return_value = {
+            "positions": {
+                "AAPL": {"position": 300, "market_price": 148.0, "avg_cost": 140.0},
+                "MSFT": {"position": 200, "market_price": 320.0, "avg_cost": 300.0},
+            },
+            "available_cash": 50000.0,
+            "broker_buying_power": 50000.0,
+            "broker_buying_power_source": "available_cash",
+            "cash_available_for_csp": 50000.0,
+            "cash_reserved_for_csp": 0.0,
+            "short_calls": {"US.AAPL260510C155000": 1, "US.MSFT260510C330000": 2},
+            "short_puts": {},
+        }
+        self.mock_watchlist_manager.get_effective_watchlist.return_value = []
+        self.mock_options_data._process_ticker_for_otm.return_value = {"calls": [], "puts": []}
+        self.mock_conn.get_stock_price.return_value = 148.0
+
+        self._import_engine().get_top_recommendations(limit=5)
+
+        contexts = {
+            call.kwargs["ticker"]: call.kwargs["portfolio_context"]["short_calls"]
+            for call in self.mock_options_data._process_ticker_for_otm.call_args_list
+            if call.kwargs.get("option_type") == "CALL"
+        }
+        self.assertNotIn("US.AAPL260510C155000", contexts["AAPL"])
+        self.assertIn("US.MSFT260510C330000", contexts["AAPL"])
+        self.assertNotIn("US.MSFT260510C330000", contexts["MSFT"])
+        self.assertIn("US.AAPL260510C155000", contexts["MSFT"])
+
 
 class TestRecommendationNonDuplication(unittest.TestCase):
     """Test that the unified signal list does not duplicate underlyings."""

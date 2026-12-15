@@ -1142,7 +1142,7 @@ class RecommendationEngine:
                         scan_context["short_calls"] = {
                             k: v
                             for k, v in (short_calls or {}).items()
-                            if earnings_underlying_ticker(str(k)).upper() != underlying
+                            if earnings_underlying_ticker(str(k)).upper() != earnings_underlying_ticker(ticker).upper()
                         }
                         result = self._options_data_provider._process_ticker_for_otm(
                             conn=conn,

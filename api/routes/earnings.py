@@ -38,7 +38,7 @@ def get_earnings_status():
 @bp.route("/refresh", methods=["POST"])
 def refresh_all_earnings():
     """Trigger a global update for all active symbols."""
-    from api.routes.utils import enforce_route_rate_limit
+    from api.routes.utils import enforce_route_rate_limit, ensure_opend_available
 
     # External-provider batch call; rate-limit the trigger (F-O1).
     allowed, retry_after = enforce_route_rate_limit(
@@ -47,10 +47,19 @@ def refresh_all_earnings():
     if not allowed:
         return error_response("Rate limit exceeded", status_code=429, retry_after=retry_after)
 
+    unavailable_response = ensure_opend_available()
+    if unavailable_response:
+        return unavailable_response
+
     service = _get_earnings_service()
     portfolio = get_service("portfolio")
 
-    positions = portfolio.get_positions() or []
+    positions = portfolio.get_positions()
+    if positions is None:
+        return error_response(
+            getattr(portfolio, "last_error", None) or "Failed to read broker positions",
+            status_code=503,
+        )
 
     all_tickers = set()
     for position in positions:
