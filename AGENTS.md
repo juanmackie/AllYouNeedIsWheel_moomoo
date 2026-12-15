@@ -27,7 +27,7 @@ AllYouNeedIsWheel is a wheel desk: it publishes ordered next actions for broker 
 - `.github/` — GitHub Actions workflows.
 - `core/scheduler.py` and out-of-scope features (LLM, macro, catalyst, dynamic screening, long options) were removed in the 2026-08-02 consolidation; see `docs/migration-ledger.md`.
 - `Dockerfile`, `compose.yaml`, `docker/opend/`, `docker/tailscale/serve.json`, and `docs/truenas-deployment.md` — TrueNAS Linux container stack (`tailscale` Serve sidecar + shared-loopback `opend` + `web` + `exec-daemon` + `monitor`), while preserving Windows loopback single-process local runs.
-- `README.md`, `API.md`, `SCORING.md`, `CHANGELOG.md`, and `OVERARCHING GOAL.txt` are durable human docs; update only when their public contracts or user-facing behavior change.
+- `README.md`, `API.md`, `SCORING.md`, `CHANGELOG.md`, and `docs/intent/application-purpose.md` are durable human docs; update only when their public contracts or user-facing behavior change.
 
 ## Constraints
 

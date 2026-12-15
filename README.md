@@ -215,7 +215,7 @@ fallback evidence stays planning and review-only.
 | `WHEEL_DB_PATH` | `options.db` | Override SQLite database path (e.g. `/data/options.db` in containers) |
 | `CONNECTION_CONFIG` | `connection.json` | Config file |
 | `WATCHLIST` | — | Legacy static tickers (merged as the `config` source) |
-| `MOOMOO_WATCHLIST_GROUP` | `My Watchlist` | Named Moomoo group (merged as the `moomoo` source) |
+| `moomoo_watchlist_group` (in config) | `My Watchlist` | Named Moomoo group (merged as the `moomoo` source); set via `POST /api/settings/watchlist-group` or `connection.json` |
 | `MOOMOO_CHAIN_RATE_LIMIT_MAX_REQUESTS` | `10` | Conservative option-chain requests per window |
 | `MOOMOO_CHAIN_RATE_LIMIT_WINDOW_SEC` | `30` | Option-chain quota window in seconds |
 | `MOOMOO_CHAIN_MIN_REQUEST_SPACING_SEC` | `3.0` | Minimum spacing between chain calls |
@@ -239,9 +239,8 @@ fresh-clone import smoke.
 
 - SQLite database: `options.db` (git-ignored; WAL mode). Watchlist symbols,
   selected preset, run snapshots, and refresh attempts persist there.
-- Backup: stop the app, copy `options.db` (use SQLite backup API for
-  consistency). The Phase-0 verified backup lives in
-  `Documents/TradingProjectArchive/step1-manifests/options.db-verified-backup-20260802.db`.
+- Backup: stop the app, copy `options.db` (use the SQLite backup API for
+  consistency), and store the copy outside the checkout.
 - Reset: stop the app, back up first, delete `options.db`.
 
 ## Out of scope (removed in consolidation)

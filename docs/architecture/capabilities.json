@@ -266,7 +266,7 @@
       "id": "earnings-and-iv",
       "summary": "Earnings calendar enrichment, ex-dividend context, IV rank/percentile, and optional external providers.",
       "entry_points": [
-        "GET /api/earnings",
+        "GET /api/earnings/status",
         "api.services.iv_earnings_service.IVEarningsService"
       ],
       "owns": [
@@ -283,7 +283,7 @@
       "id": "options-and-tickets",
       "summary": "Options HTTP surface, manual close/roll ticket revalidation, and taken-link state.",
       "entry_points": [
-        "GET /api/options",
+        "GET /api/options/connection-status",
         "GET /api/options/analytics/outcomes",
         "POST /api/options/analytics/outcomes/ingest"
       ],
@@ -333,7 +333,8 @@
       "summary": "Versioned wheel presets and settings persistence.",
       "entry_points": [
         "GET /api/settings",
-        "POST /api/settings"
+        "POST /api/settings/preset",
+        "POST /api/settings/watchlist-group"
       ],
       "owns": [
         "core/presets.py",

@@ -41,7 +41,7 @@ def main() -> int:
         return 1
     report = json.loads(REPORT.read_text(encoding="utf-8"))
 
-    hold = report["policy_wf"]["hold"]
+    hold = (report.get("policy_wf") or {}).get("hold") or {}
     print(
         f"hold path:   oos_cohorts={hold['oos_cohorts']} oos_trades={hold['oos_trades']} "
         f"excess/cap-day={hold['excess_pooled']:.6f}"

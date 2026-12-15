@@ -267,6 +267,13 @@ def validate_manifest(manifest: dict, modules: dict[str, Path]) -> list[str]:
     for rel in sorted(rel_paths - set(owners)):
         errors.append(f"runtime module has no capability owner: {rel}")
 
+    runtime_modules = set(modules)
+    for boundary in manifest.get("boundaries") or []:
+        for side in ("from", "to"):
+            prefix = str(boundary.get(side, "")).strip()
+            if prefix and not any(m == prefix or m.startswith(prefix + ".") for m in runtime_modules):
+                errors.append(f"boundary {side} namespace matches no runtime module: {prefix}")
+
     for rel in sorted(manifest.get("budgets", {}).get("module_baseline", {})):
         if rel not in rel_paths:
             errors.append(f"module baseline points at an unknown module: {rel}")
@@ -440,10 +447,15 @@ def impact(base: str | None, explicit: list[str] | None) -> int:
         }:
             full_suite = True
 
-    direct = set(impacted)
-    for module in direct:
-        impacted |= reverse.get(module, set())
-    impacted |= direct
+    # Reverse-import closure: a shared module change can reach a test through
+    # several hops, and one hop silently under-selects the focused suite.
+    frontier = set(impacted)
+    while frontier:
+        module = frontier.pop()
+        for dependent in reverse.get(module, set()):
+            if dependent not in impacted:
+                impacted.add(dependent)
+                frontier.add(dependent)
 
     affected_caps: set[str] = set()
     for module in impacted:
