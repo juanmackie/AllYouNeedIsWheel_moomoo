@@ -203,6 +203,18 @@ describe('outcome-panel rendering', () => {
     expect(totals).toContain('Owner-linked');
   });
 
+  it('keeps unknown coverage unknown instead of asserting zero', async () => {
+    const payload = samplePayload();
+    payload.totals.coverage_pct = null;
+    mockFetchOnce(payload);
+    const { renderOutcomePanel } = await import('../../frontend/static/js/dashboard/outcome-panel.js');
+    await renderOutcomePanel();
+
+    const totals = document.getElementById('outcome-totals').textContent;
+    expect(totals).toContain('Coverage—');
+    expect(totals).not.toContain('Coverage0.0%');
+  });
+
   it('shows unknown capital-days as an em dash and formats known values with separators', async () => {
     const payload = samplePayload();
     payload.totals.capital_days = null;

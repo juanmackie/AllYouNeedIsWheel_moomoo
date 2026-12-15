@@ -57,6 +57,7 @@ the underlying coverage total.
 ### Settings
 - `GET /api/settings` — presets, active key, effective read-only values
 - `POST /api/settings/preset` — persist `{preset: conservative|balanced|aggressive}`; service startup uses a valid saved selection before the configured default
+- `POST /api/settings/watchlist-group` — persist `{group}` as the Moomoo watchlist group the scan reads
 
 ### Watchlist
 - `GET /api/watchlist` — sources (moomoo/app/config), canonical union, origins
@@ -64,6 +65,7 @@ the underlying coverage total.
 - `DELETE /api/watchlist/<symbol>` — remove app-managed symbol
 
 ### Options / research
+- `GET /api/options/connection-status` — query-only OpenD/Moomoo connection status
 - `GET /api/options/analytics/lifecycle` — inferred trade-lifecycle journal counts. Shortlist cards are served only by `/api/run`; there is no parallel recommendation cache endpoint.
 - `GET /api/options/analytics/outcomes` — broker-verified outcome journal (local SQLite; no OpenD gate). Joins published recommendation signals to ingested option fills: quoted vs. filled credit, slippage, net-of-fee outcomes (unknown fees ⇒ unknown outcome), capital-days, `owner_efficiency` (measured net dollars / capital-dollar-days of measured records, null when unknown; a decimal daily rate displayed as basis points/day, not $/day), and groups by preset / DTE bucket / ticker / event tier (display-only). Also returns `link_suggestions` for short fills sharing ticker and option type within 7 days after a preceding published run, with one best match per short fill; these are suggestions only and persist only after owner confirmation through `POST /api/run/taken`. `dte_comparisons` compares matching 21–45 DTE owner fills with candidates retained in that run's saved shortlist; comparisons with no retained alternative are omitted. This is comparison-only, never fetches extra chains, and is not a full-chain ranking. Filter params: `ticker`, `preset`, `event_tier`, `dte_bucket`, `limit`. This is not lifetime portfolio performance: the default reads the latest 500 published runs and up to 5,000 fills per security type; `limit` only changes the run window (1–2,000).
 - `POST /api/options/analytics/outcomes/ingest?days=90&cash_flow_days=7` — query-only pull of broker fills, order fees, and cash movements from OpenD (OpenD-gated, 6/min). `days` is 1–3,650; the pull is split into 90-day windows that overlap by one day, because one broker deal query covers at most 90 days. `cash_flow_days` is 0–30 and is paced below the broker quota of 20 cash-flow queries per 30 seconds, so a large value can take up to about 30 seconds. `ok` is false when any clearing date fails. Ingestion only ever reads; nothing is placed, modified, or cancelled.

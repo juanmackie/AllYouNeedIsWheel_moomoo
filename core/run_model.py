@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
+from core.scoring_factors import parse_broker_timestamp
 from core.ticker_utils import earnings_underlying_ticker
 from core.utils import market_now, safe_float
 
@@ -219,21 +220,23 @@ CANDIDATE_LANES = ("signals", "csp_picks", "cc_decisions", "roll_candidates")
 
 def _candidate_quote_age_sec(candidate: dict, now_utc: datetime) -> float | None:
     """Age (seconds) of a candidate's broker quote; None when unparseable."""
-    ts = (
-        candidate.get("quote_fetched_at_utc")
-        or (candidate.get("wheel_decision") or {}).get("quote_fetched_at_utc", "")
-        or candidate.get("quote_update_time", "")
-        or ""
+    fetched_at = candidate.get("quote_fetched_at_utc") or (candidate.get("wheel_decision") or {}).get(
+        "quote_fetched_at_utc", ""
     )
-    if not ts:
+    if fetched_at:
+        try:
+            parsed = datetime.fromisoformat(str(fetched_at))
+        except (TypeError, ValueError):
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return round((now_utc - parsed.astimezone(timezone.utc)).total_seconds(), 1)
+    # Broker ``update_time`` is US Eastern wall-clock; parsing it as UTC would
+    # misstate the age by hours.
+    broker_time = parse_broker_timestamp(candidate.get("quote_update_time", ""))
+    if broker_time is None:
         return None
-    try:
-        parsed = datetime.fromisoformat(str(ts))
-    except (TypeError, ValueError):
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return round((now_utc - parsed.astimezone(timezone.utc)).total_seconds(), 1)
+    return round((now_utc - broker_time.astimezone(timezone.utc)).total_seconds(), 1)
 
 
 def _attach_candidate_capital_view(candidate: dict, now_utc: datetime) -> None:

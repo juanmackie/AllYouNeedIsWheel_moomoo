@@ -35,7 +35,7 @@ class PortfolioSnapshotsRepository:
         self.db_path = db_path
 
     def save_portfolio_snapshot(self, snapshot: dict) -> bool:
-        """Insert one snapshot. Idempotent per run_id; returns True on write."""
+        """Insert one snapshot. Idempotent per run_id; True only when a row was inserted."""
         try:
             positions = snapshot.get("positions", [])
             if isinstance(positions, list):
@@ -44,7 +44,7 @@ class PortfolioSnapshotsRepository:
                 positions_json = "[]"
 
             with pooled_connection(self.db_path) as conn:
-                conn.execute(
+                cursor = conn.execute(
                     """
                     INSERT OR IGNORE INTO portfolio_snapshots (
                         run_id, captured_at, env, account_id,
@@ -66,7 +66,7 @@ class PortfolioSnapshotsRepository:
                     ),
                 )
                 conn.commit()
-                return True
+                return cursor.rowcount > 0
         except Exception as exc:
             logger.error("Error saving portfolio snapshot: %s", exc)
             return False

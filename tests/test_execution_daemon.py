@@ -758,6 +758,14 @@ def test_once_dry_run_executes_the_engine_and_records_the_intent(tmp_path, capsy
     assert once_environment.quote_calls and once_environment.portfolio_calls >= 1
 
 
+def test_once_finalizes_heartbeat_as_stopped(tmp_path, capsys, once_environment):
+    code, captured = run_once(tmp_path, capsys)
+    assert code == 0, captured.err
+
+    heartbeat = json.loads((tmp_path / "once.db.heartbeat.json").read_text(encoding="utf-8"))
+    assert heartbeat["running"] is False
+
+
 def test_once_live_submit_keeps_simulate_and_without_pin(tmp_path, capsys, once_environment):
     code, captured = run_once(tmp_path, capsys, "--live-submit")
     assert code == 0, captured.err
@@ -960,15 +968,17 @@ def test_loop_enables_auto_refresh_by_default_and_uses_resolved_account(
     assert len(reports) == 1 and reports[0]["submitted"] == 1
 
 
-def test_kill_trips_both_simulate_and_real_and_resolve_order_clears_unknown(tmp_path, capsys):
+def test_kill_trips_only_the_resolved_scope_and_resolve_order_clears_unknown(tmp_path, capsys):
     ledger_path = tmp_path / "cli.db"
     code, payload, _ = cli(tmp_path, capsys, "--kill", "emergency")
     assert code == 0
-    assert payload["control_states"]["SIMULATE"]["killed"] is True
-    assert payload["control_states"]["REAL"]["killed"] is True
+    assert payload["env"] == ENV
+    assert payload["control_state"]["killed"] is True
     assert ACCOUNT not in json.dumps(payload)
 
     ledger = ExecutionLedger(ledger_path)
+    assert ledger.get_control_state(ENV, ACCOUNT)["killed"] is True
+    assert ledger.get_control_state("REAL", ACCOUNT)["killed"] is False
     order, _ = ledger.reserve_intent(
         env=ENV,
         account_id=ACCOUNT,

@@ -8,6 +8,7 @@ config list. Tickers are canonicalized and deduplicated; origins are labelled.
 from flask import Blueprint, jsonify, request
 
 from api.routes.utils import get_db as _get_db
+from api.services.utils import validate_ticker
 from core.ticker_utils import canonical_underlying
 
 bp = Blueprint("watchlist", __name__, url_prefix="/api/watchlist")
@@ -24,7 +25,7 @@ def get_watchlist():
     """Return sources, the canonical union, and per-ticker origin labels."""
     manager = _get_watchlist_manager()
     sources = manager.get_watchlist_sources()
-    union = manager.get_effective_watchlist_with_origins()
+    union = manager.get_effective_watchlist_with_origins(sources=sources)
     return jsonify(
         {
             "sources": {key: sorted(set(value)) for key, value in sources.items()},
@@ -42,7 +43,11 @@ def add_symbol():
     raw = str(payload.get("symbol", "") or "").strip().upper()
     if not raw:
         return jsonify({"success": False, "error": "symbol is required"}), 400
-    symbol = canonical_underlying(raw)
+    # Validate the raw input before canonicalization; the canonical form has
+    # already stripped characters the gate rejects.
+    symbol = canonical_underlying(raw) if validate_ticker(raw) else ""
+    if not symbol or not any(character.isalnum() for character in symbol):
+        return jsonify({"success": False, "error": f"Invalid ticker: {raw}"}), 400
     db = _get_db()
     if db is None:
         return jsonify({"success": False, "error": "Database unavailable"}), 503

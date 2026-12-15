@@ -50,6 +50,13 @@ else
         echo "ERROR: Set MOOMOO_LOGIN and MOOMOO_PASSWORD (or mount /data/opend/FutuOpenD.xml)." >&2
         exit 1
     fi
+    # XML-escape broker credentials: &, < and > are valid in a password but
+    # would produce a malformed FutuOpenD.xml that fails to parse.
+    xml_escape() {
+        printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+    }
+    LOGIN_XML="$(xml_escape "$MOOMOO_LOGIN")"
+    PASSWORD_XML="$(xml_escape "$MOOMOO_PASSWORD")"
     cat > "$CONFIG_PATH" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <futu_opend>
@@ -57,8 +64,8 @@ else
     <api_port>${API_PORT}</api_port>
     <telnet_ip>${TELNET_IP}</telnet_ip>
     <telnet_port>${TELNET_PORT}</telnet_port>
-    <login_account>${MOOMOO_LOGIN}</login_account>
-    <login_pwd>${MOOMOO_PASSWORD}</login_pwd>
+    <login_account>${LOGIN_XML}</login_account>
+    <login_pwd>${PASSWORD_XML}</login_pwd>
     <lang>${MOOMOO_LANG:-en}</lang>
     <log_level>${MOOMOO_LOG_LEVEL:-info}</log_level>
     <push_proto_type>0</push_proto_type>

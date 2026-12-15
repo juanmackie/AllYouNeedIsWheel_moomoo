@@ -72,14 +72,24 @@ def _loopback_hostname(host: str) -> bool:
 
 
 def _loopback_netloc(netloc: str) -> bool:
-    """True when a Host header / Origin netloc (possibly with port) is loopback."""
+    """True when a Host header / Origin netloc (possibly with port) is loopback.
+
+    The authority is parsed strictly: userinfo is rejected, a port must be
+    numeric, and a bare IPv6 address must be bracketed.
+    """
     netloc = (netloc or "").strip()
-    if not netloc:
+    if not netloc or "@" in netloc:
         return False
     if netloc.startswith("["):
-        host = netloc.split("]", 1)[0].lstrip("[")
-    else:
-        host = netloc.rsplit(":", 1)[0]
+        host, _, rest = netloc[1:].partition("]")
+        if not host or (rest and (not rest.startswith(":") or not rest[1:].isdigit())):
+            return False
+        return _loopback_hostname(host)
+    if netloc.count(":") > 1:
+        return False
+    host, _, port = netloc.partition(":")
+    if port and not port.isdigit():
+        return False
     return _loopback_hostname(host)
 
 

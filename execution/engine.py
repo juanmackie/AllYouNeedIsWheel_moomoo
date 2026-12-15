@@ -425,6 +425,16 @@ class ExecutionEngine:
         for action in view.get("next_actions") or []:
             if not isinstance(action, dict):
                 continue
+            # Re-read the switch per action: a kill during this cycle must stop
+            # every remaining submission, not only the next cycle.
+            if self.ledger.get_control_state(self.env, self.account_id).get("killed"):
+                self._cancel_ledger_orders()
+                return report(
+                    "halted",
+                    "kill switch tripped mid-cycle; ledger working orders cancelled",
+                    outcomes=outcomes,
+                    killed=True,
+                )
             try:
                 outcomes.extend(self._dispatch(view, action, cycle))
             except Exception as exc:

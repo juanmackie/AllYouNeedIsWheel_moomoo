@@ -56,6 +56,28 @@ describe('dashboard rendering safety', () => {
     expect(tags.innerHTML).not.toContain('<script>alert(1)</script>');
   });
 
+  it('never interpolates watchlist tickers into attributes', async () => {
+    document.body.innerHTML = `
+      <div id="watchlist-tags"></div>
+      <div id="watchlist-summary"></div>
+      <div id="watchlist-infeasible"></div>
+    `;
+    const evil = 'A"ONCLICK="alert(1)';
+    fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ union: [{ ticker: evil, origins: ['app'] }], sources: {} }),
+    });
+
+    const { loadWatchlist } = await import('../../frontend/static/js/dashboard/watchlist-panel.js');
+    await loadWatchlist();
+
+    const button = document.querySelector('[data-remove]');
+    expect(button).toBeTruthy();
+    expect(button.getAttribute('onclick')).toBeNull();
+    expect(button.getAttribute('aria-label')).toBe(`Remove ${evil}`);
+    expect(button.dataset.remove).toBe(evil);
+  });
+
   it('allowlists alert types before building alert classes', async () => {
     document.body.innerHTML = '<main class="content-container"></main>';
 

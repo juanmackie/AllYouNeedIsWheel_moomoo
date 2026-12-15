@@ -44,8 +44,12 @@ class TestEarningsRoutes(unittest.TestCase):
         self.assertEqual(data["provider"]["yfinance"]["available"], True)
         mock_get_service.assert_called_once_with("ivearnings")
 
+    @patch("api.routes.utils.enforce_route_rate_limit", return_value=(True, 0))
+    @patch("api.routes.utils.probe_opend_status")
     @patch("api.routes.earnings.get_service")
-    def test_refresh_all_earnings(self, mock_get_service):
+    def test_refresh_all_earnings(self, mock_get_service, mock_probe, _mock_limit):
+        mock_probe.return_value = {"status": "connected"}
+
         def _service(name):
             if name == "ivearnings":
                 service = MagicMock()
@@ -71,6 +75,29 @@ class TestEarningsRoutes(unittest.TestCase):
         self.assertEqual(data["updated_count"], 2)
         self.assertEqual(data["failed_count"], 1)
         self.assertEqual(data["total_attempted"], 2)
+
+    @patch("api.routes.utils.enforce_route_rate_limit", return_value=(True, 0))
+    @patch("api.routes.utils.probe_opend_status")
+    def test_refresh_blocks_when_opend_unavailable(self, mock_probe, _mock_limit):
+        mock_probe.return_value = {"status": "unavailable", "message": "Not connected"}
+
+        response = self.client.post("/api/earnings/refresh")
+
+        self.assertEqual(response.status_code, 503)
+
+    @patch("api.routes.utils.enforce_route_rate_limit", return_value=(True, 0))
+    @patch("api.routes.utils.probe_opend_status")
+    @patch("api.routes.earnings.get_service")
+    def test_refresh_reports_position_read_failure(self, mock_get_service, mock_probe, _mock_limit):
+        mock_probe.return_value = {"status": "connected"}
+        portfolio = MagicMock()
+        portfolio.get_positions.return_value = None
+        portfolio.last_error = "positions query failed"
+        mock_get_service.side_effect = lambda name: portfolio if name == "portfolio" else MagicMock()
+
+        response = self.client.post("/api/earnings/refresh")
+
+        self.assertEqual(response.status_code, 503)
 
 
 if __name__ == "__main__":

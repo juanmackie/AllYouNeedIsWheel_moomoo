@@ -3,6 +3,7 @@ Tests for api/routes/portfolio.py — portfolio API endpoints.
 """
 
 import json
+import sqlite3
 import unittest
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
@@ -29,6 +30,19 @@ class TestPortfolioRoutes(unittest.TestCase):
         mock_ps.get_positions.return_value = []
         mock_ps.last_error = None
         return mock_ps
+
+    @patch("api.routes.utils.probe_opend_status")
+    @patch("api.routes.portfolio.get_portfolio_service")
+    def test_get_portfolio_broker_error_is_503(self, mock_get_ps, mock_probe):
+        mock_probe.return_value = {"status": "connected"}
+        mock_ps = MagicMock()
+        mock_ps.get_portfolio_summary.return_value = {"error": "OpenD read failed"}
+        mock_ps.last_error = None
+        mock_get_ps.return_value = mock_ps
+
+        response = self.client.get("/api/portfolio/")
+
+        self.assertEqual(response.status_code, 503)
 
     @patch("api.routes.utils.probe_opend_status")
     def test_get_portfolio_opend_unavailable(self, mock_probe):
@@ -111,6 +125,30 @@ class TestPortfolioHistoryRoute(unittest.TestCase):
         self.app = create_app()
         self.client = self.app.test_client()
         self.app.config["TESTING"] = True
+
+    @patch("api.services.config.get_config", return_value={"portfolio_env": "SIMULATE", "account_id": ""})
+    def test_history_survives_baseline_write_failure(self, mock_get_config):
+        mock_db = MagicMock()
+        mock_db.get_portfolio_history.return_value = [
+            {
+                "run_id": "r1",
+                "captured_at": "2026-08-20T15:00:00+00:00",
+                "env": "SIMULATE",
+                "account_id": "h1",
+                "net_liquidation": 1000.0,
+                "cash_available": 400.0,
+                "cash_reserved_for_csp": 600.0,
+                "cash_available_for_csp": 400.0,
+                "broker_buying_power": 1000.0,
+                "positions": [],
+            }
+        ]
+        mock_db.set_setting.side_effect = sqlite3.OperationalError("database is locked")
+        self.app.config["database"] = mock_db
+
+        response = self.client.get("/api/portfolio/history")
+
+        self.assertEqual(response.status_code, 200)
 
     def test_history_database_unavailable(self):
         self.app.config["database"] = None

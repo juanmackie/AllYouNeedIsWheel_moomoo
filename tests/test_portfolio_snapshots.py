@@ -131,6 +131,10 @@ class TestPortfolioSnapshotsRepository(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["net_liquidation"], 1000.0)  # first write wins
 
+    def test_duplicate_run_id_reports_no_write(self):
+        self.assertTrue(self.repo.save_portfolio_snapshot(self._snap("r1", "2026-08-20T15:00:00")))
+        self.assertFalse(self.repo.save_portfolio_snapshot(self._snap("r1", "2026-08-20T16:00:00", nav=9999.0)))
+
     def test_limit_clamps(self):
         for i in range(5):
             self.repo.save_portfolio_snapshot(self._snap(f"r{i}", f"2026-08-2{i}T15:00:00"))

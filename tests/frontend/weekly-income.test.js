@@ -316,6 +316,26 @@ describe('weekly-income account premium summary wiring', () => {
     expect(document.getElementById('weekly-earnings-total').textContent).toBe('$155.00');
   });
 
+  it('labels a partial weekly total when a position income is unknown', async () => {
+    fetchWeeklyOptionIncome.mockResolvedValue({
+      positions: [
+        { symbol: 'NVDA', option_type: 'P', strike: 850.0, expiration: '20260515', position: -2, avg_cost: 15.5, income: 155.0 },
+        { symbol: 'AMD', option_type: 'P', strike: 100.0, expiration: '20260515', position: -1, avg_cost: null, income: null },
+      ],
+      total_income: 155.0,
+      positions_count: 2,
+      this_friday: '2026-05-15',
+    });
+    isOpenDUnavailable.mockReturnValue(false);
+
+    const { renderWeeklyIncome } = await import('../../frontend/static/js/dashboard/weekly-income.js');
+
+    await renderWeeklyIncome();
+
+    expect(document.getElementById('weekly-earnings-total').textContent).toBe('$155.00 (partial)');
+    expect(document.getElementById('weekly-average-premium').textContent).toBe('—');
+  });
+
   it('shows the em-dash for every unavailable account value when the payload errored', async () => {
     fetchWeeklyOptionIncome.mockResolvedValue({
       positions: [],

@@ -563,6 +563,15 @@ class TestWatchlistManagerScanUniverse(unittest.TestCase):
         self.assertEqual(result["status"], "connection_failed")
         self.assertEqual(result["tickers"], [])
 
+    def test_origins_accepts_prefetched_sources(self):
+        """A caller that already read the sources must not trigger a second broker sync."""
+        manager = self._manager()
+        with patch.object(manager, "get_watchlist_sources", side_effect=AssertionError("re-read")):
+            origins = manager.get_effective_watchlist_with_origins(
+                sources={"moomoo": ["AAPL"], "app": [], "config": []}
+            )
+        self.assertEqual([item["ticker"] for item in origins], ["AAPL"])
+
     @patch("core.context_factory.probe_opend_status", return_value={"status": "connected"})
     @patch.object(WatchlistManager, "_get_moomoo_connection")
     def test_config_never_substituted_as_moomoo_source(self, mock_get_conn, _mock_probe):

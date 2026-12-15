@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 
 from core.run_model import RefreshAttempt
 from db.database import OptionsDatabase
-from db.schema import create_tables, migrate_database
+from db.schema import SCHEMA_VERSION, create_tables, migrate_database
 from db.sqlite_pool import close_connection_pool, pooled_connection
 from db.trade_events_repository import TradeEventsRepository
 
@@ -48,6 +48,29 @@ class TestOptionsDatabase(unittest.TestCase):
                 RefreshAttempt(attempt_id="bad-stage", run_id=None, state="queued", stage="bogus")
             )
         self.assertIsNone(self.db.get_latest_attempt())
+
+    def test_refuses_a_database_from_a_newer_build(self):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertRaises(RuntimeError):
+            migrate_database(self.db_path)
+
+    def test_latest_attempt_uses_insert_order_not_uuid(self):
+        self.db.save_refresh_attempt(RefreshAttempt(attempt_id="ffffffff", run_id=None, state="queued"))
+        self.db.save_refresh_attempt(
+            RefreshAttempt(attempt_id="00000000", run_id=None, state="refreshing", stage="scan", progress=0.5)
+        )
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("UPDATE refresh_attempts SET created_at = '2026-01-01 00:00:00'")
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(self.db.get_latest_attempt()["attempt_id"], "00000000")
 
     def test_save_refresh_attempt_round_trips_legal_vocabulary(self):
         self.db.save_refresh_attempt(
@@ -1097,16 +1120,16 @@ class TestRunPublicationAtomicity(unittest.TestCase):
             os.remove(os.path.join(self.temp_dir, name))
         os.rmdir(self.temp_dir)
 
-    def _run_snapshot(self, run_id="run-1"):
+    def _run_snapshot(self, run_id="run-1", account_id="acct1", published_at="2026-01-01T00:00:01+00:00"):
         from core.run_model import RunMetadata, WheelRunSnapshot
 
         return WheelRunSnapshot(
             run=RunMetadata(
                 run_id=run_id,
                 generated_at="2026-01-01T00:00:00+00:00",
-                published_at="2026-01-01T00:00:01+00:00",
+                published_at=published_at,
                 env="REAL",
-                account_id="acct1",
+                account_id=account_id,
                 preset_key="balanced",
                 preset_version=1,
                 market_state="open",
@@ -1163,6 +1186,14 @@ class TestRunPublicationAtomicity(unittest.TestCase):
         self.assertIsNotNone(self.db.get_latest_snapshot(env="REAL", account_id="acct1"))
         self.assertIsNotNone(self.db.get_latest_portfolio_snapshot(env="REAL", account_id="acct1"))
         self.assertEqual(self._counts(), (1, 1, 1))
+
+    def test_account_scoped_read_honours_account_without_env(self):
+        self.db.save_run_publication(self._run_snapshot("run-1", "acct1", "2026-01-01T00:00:01+00:00"))
+        self.db.save_run_publication(self._run_snapshot("run-2", "acct2", "2026-01-02T00:00:01+00:00"))
+
+        latest = self.db.get_latest_snapshot(account_id="acct1")
+
+        self.assertEqual(latest["run"]["run_id"], "run-1")
 
     def test_republishing_is_idempotent(self):
         self.db.save_run_publication(self._run_snapshot(), self._observation(), [self._event()])

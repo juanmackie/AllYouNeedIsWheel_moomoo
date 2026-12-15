@@ -102,8 +102,9 @@ def get_portfolio():
             return unavailable_response
 
         results = get_portfolio_service().get_portfolio_summary()
-        if results is None:
-            return _service_unavailable_response(get_portfolio_service().last_error, "Failed to load portfolio summary")
+        if results is None or "error" in results:
+            error_message = (results or {}).get("error") or get_portfolio_service().last_error
+            return _service_unavailable_response(error_message, "Failed to load portfolio summary")
 
         return jsonify(attach_source_policy(results, build_account_source_policy("portfolio")))
     except Exception as e:
@@ -230,8 +231,8 @@ def get_portfolio_history():
             }
             try:
                 db.set_setting(baseline_key, json.dumps(baseline, separators=(",", ":")))
-            except AttributeError:
-                pass
+            except Exception as exc:  # best effort: a locked DB must not fail the read
+                logger.debug("Could not persist growth baseline: %s", exc)
 
         # Chart-ready series plus the full snapshot payloads.
         series = [

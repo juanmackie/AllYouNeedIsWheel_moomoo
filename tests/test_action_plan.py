@@ -1,4 +1,4 @@
-from core.action_plan import build_next_actions
+from core.action_plan import _leg, build_next_actions
 
 
 def test_actions_order_and_manual_close_ticket():
@@ -27,6 +27,13 @@ def test_actions_order_and_manual_close_ticket():
     assert actions[0]["ticket"]["legs"][0]["executable_price"] == 0.25
     assert actions[0]["ticket"]["legs"][0]["quantity"] == 2
     assert actions == build_next_actions(roll_decisions=rows)
+
+
+def test_leg_quantity_tolerates_non_integer_strings():
+    row = {"ticker": "AAA", "option_type": "CALL", "bid": 0.5}
+    assert _leg(dict(row, recommended_contracts="2.0"), "SELL")["quantity"] == 2
+    assert _leg(dict(row, recommended_contracts="n/a"), "SELL")["quantity"] == 1
+    assert _leg(dict(row, recommended_contracts="0"), "SELL")["quantity"] == 1
 
 
 def test_cash_plan_preserves_allocated_quantity():

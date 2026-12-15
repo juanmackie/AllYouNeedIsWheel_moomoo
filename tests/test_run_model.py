@@ -784,6 +784,13 @@ class TestReadTimeEligibility(unittest.TestCase):
         view = recompute_effective_snapshot(stale, self.now_utc, self.monday_10am_et)
         assert view is not None
         self.assertIsNone(view["csp_picks"][1]["quote_age_sec"])
+        # Broker ``update_time`` is US Eastern wall-clock, not UTC.
+        broker_time = self._lanes_snapshot()
+        broker_time["csp_picks"][1]["quote_fetched_at_utc"] = ""
+        broker_time["csp_picks"][1]["quote_update_time"] = "2026-05-25 09:59:00"
+        view = recompute_effective_snapshot(broker_time, self.now_utc, self.monday_10am_et)
+        assert view is not None
+        self.assertAlmostEqual(view["csp_picks"][1]["quote_age_sec"], 60.0, delta=1.0)
 
     def _roll_snapshot(self, kind="roll", **target_overrides):
         """Closed-session planning run: one roll ticket (BUY leg + SELL leg into the target)."""

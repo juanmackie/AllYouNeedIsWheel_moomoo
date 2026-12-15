@@ -467,15 +467,15 @@ def _cmd_kill(args: argparse.Namespace, context: dict) -> int:
         return 2
     env, account = scope
     ledger = _ledger(context)
-    reason = str(args.kill)
-    # Fail closed: an emergency --kill always halts both SIMULATE and REAL for this account.
-    states = {realm: ledger.trip_kill_switch(realm, account, reason) for realm in (ENV_SIMULATE, ENV_REAL)}
+    # Trip only the resolved env/account. REAL and SIMULATE can use different
+    # account ids, so claiming both were halted would be false; the operator
+    # must run --kill with --realmoney and the REAL account id to halt REAL.
+    state = ledger.trip_kill_switch(env, account, str(args.kill))
     _print(
         {
             "env": env,
             "account": opaque_account_id(account),
-            "control_state": states[env],
-            "control_states": states,
+            "control_state": state,
         }
     )
     return 0
@@ -639,7 +639,11 @@ def _cmd_run(args: argparse.Namespace, context: dict) -> int:
             now_et_fn=_now_et,
         )
         if args.once:
-            report = daemon.run_cycle()
+            report = None
+            try:
+                report = daemon.run_cycle()
+            finally:
+                daemon.mark_stopped(report)
             _print(_redact_account(report.to_dict()))
             return 0 if report.status != "error" else 1
         stop_event = threading.Event()

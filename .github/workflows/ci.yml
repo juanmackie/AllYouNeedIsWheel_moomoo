@@ -49,6 +49,9 @@ jobs:
       - name: Backend tests (locked env)
         run: uv run python scripts/ci_pytest.py tests/ -q
 
+      - name: Stack HTTP smoke (health, trust boundary, auth)
+        run: uv run python verification/stack_smoke.py
+
       - name: Frontend tests
         run: |
           npm ci

@@ -172,7 +172,7 @@ Moomoo watchlist discovery, merged scan universe, and active-watchlist API state
 Earnings calendar enrichment, ex-dividend context, IV rank/percentile, and optional external providers.
 
 - **Owned modules:** `api/services/iv_earnings_service.py`, `api/services/alpha_vantage_provider.py`, `api/routes/earnings.py`
-- **Entry points:** `GET /api/earnings`, `api.services.iv_earnings_service.IVEarningsService`
+- **Entry points:** `GET /api/earnings/status`, `api.services.iv_earnings_service.IVEarningsService`
 - **Focused tests:** `tests/test_iv_earnings_service.py`, `tests/test_routes_earnings.py`
 - **Verify:** `uv run python scripts/ci_pytest.py tests/test_iv_earnings_service.py tests/test_routes_earnings.py -q`
 
@@ -181,7 +181,7 @@ Earnings calendar enrichment, ex-dividend context, IV rank/percentile, and optio
 Options HTTP surface, manual close/roll ticket revalidation, and taken-link state.
 
 - **Owned modules:** `api/services/ticket_validation.py`, `api/services/taken_links.py`, `api/routes/options.py`
-- **Entry points:** `GET /api/options`, `GET /api/options/analytics/outcomes`, `POST /api/options/analytics/outcomes/ingest`
+- **Entry points:** `GET /api/options/connection-status`, `GET /api/options/analytics/outcomes`, `POST /api/options/analytics/outcomes/ingest`
 - **Focused tests:** `tests/test_ticket_validation.py`, `tests/test_taken_links.py`, `tests/test_routes_options.py`
 - **Verify:** `uv run python scripts/ci_pytest.py tests/test_ticket_validation.py tests/test_taken_links.py tests/test_routes_options.py -q`
 
@@ -199,7 +199,7 @@ Query-only broker fill ingestion, reconciled campaign basis, and broker-verified
 Versioned wheel presets and settings persistence.
 
 - **Owned modules:** `core/presets.py`, `api/routes/settings.py`
-- **Entry points:** `GET /api/settings`, `POST /api/settings`
+- **Entry points:** `GET /api/settings`, `POST /api/settings/preset`, `POST /api/settings/watchlist-group`
 - **Focused tests:** `tests/test_presets.py`, `tests/test_routes_settings.py`
 - **Verify:** `uv run python scripts/ci_pytest.py tests/test_presets.py tests/test_routes_settings.py -q`
 
