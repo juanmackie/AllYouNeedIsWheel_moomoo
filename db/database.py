@@ -27,6 +27,22 @@ from .trade_events_repository import TradeEventsRepository
 logger = logging.getLogger("db.database")
 
 
+def _identity_clause(env, account_id):
+    """Scope run-metadata reads by environment/account.
+
+    An ``account_id`` is honoured even when ``env`` is omitted; rows with an
+    empty identity stay quarantined from active-account reads.
+    """
+    clauses, params = [], []
+    if env:
+        clauses.append("env = ?")
+        params.append(env)
+    if account_id:
+        clauses.append("account_id = ?")
+        params.append(account_id)
+    return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+
 DEFAULT_RETENTION_DAYS = {
     "option_contracts": ("fetched_at", 7),
     "option_chain_snapshots": ("as_of", 14),
@@ -385,14 +401,8 @@ class OptionsDatabase:
         Powers the polling client: it compares one small token and fetches the
         full snapshot only when something was actually published.
         """
-        sql = "SELECT run_id, published_at, status FROM run_metadata"
-        params: list = []
-        if env:
-            sql += " WHERE env = ?"
-            params.append(env)
-            if account_id:
-                sql += " AND account_id = ?"
-                params.append(account_id)
+        where, params = _identity_clause(env, account_id)
+        sql = "SELECT run_id, published_at, status FROM run_metadata" + where
         sql += " ORDER BY published_at DESC, generated_at DESC LIMIT 1"
         with pooled_connection(self.db_path) as conn:
             row = conn.execute(sql, params).fetchone()
@@ -402,23 +412,15 @@ class OptionsDatabase:
 
     def get_latest_snapshot(self, env=None, account_id=None):
         """Return the most recently published snapshot dict for env + account (or any)."""
-        import json as _json
-
-        sql = "SELECT snapshot_json FROM run_metadata"
-        params: list = []
-        if env:
-            sql += " WHERE env = ?"
-            params.append(env)
-            if account_id:
-                sql += " AND account_id = ?"
-                params.append(account_id)
+        where, params = _identity_clause(env, account_id)
+        sql = "SELECT snapshot_json FROM run_metadata" + where
         sql += " ORDER BY published_at DESC, generated_at DESC LIMIT 1"
         with pooled_connection(self.db_path) as conn:
             row = conn.execute(sql, params).fetchone()
         if row is None:
             return None
         try:
-            return _json.loads(row[0])
+            return json.loads(row[0])
         except (TypeError, ValueError):
             return None
 
@@ -428,23 +430,15 @@ class OptionsDatabase:
         Read-only view over ``run_metadata``; rows are immutable (publish-once)
         so this never relabels historical recommendations.
         """
-        import json as _json
-
-        sql = "SELECT snapshot_json FROM run_metadata"
-        params: list = []
-        if env:
-            sql += " WHERE env = ?"
-            params.append(env)
-            if account_id:
-                sql += " AND account_id = ?"
-                params.append(account_id)
+        where, params = _identity_clause(env, account_id)
+        sql = "SELECT snapshot_json FROM run_metadata" + where
         sql += " ORDER BY published_at DESC, generated_at DESC LIMIT ?"
         params.append(int(limit))
         snapshots = []
         with pooled_connection(self.db_path) as conn:
             for (raw,) in conn.execute(sql, params).fetchall():
                 try:
-                    parsed = _json.loads(raw)
+                    parsed = json.loads(raw)
                 except (TypeError, ValueError):
                     continue
                 if isinstance(parsed, dict):
@@ -500,7 +494,7 @@ class OptionsDatabase:
         with pooled_connection(self.db_path) as conn:
             row = conn.execute(
                 "SELECT attempt_id, run_id, state, stage, progress, started_at, finished_at, latest_error, latest_failure_at "
-                "FROM refresh_attempts ORDER BY created_at DESC, attempt_id DESC LIMIT 1"
+                "FROM refresh_attempts ORDER BY rowid DESC LIMIT 1"
             ).fetchone()
         if row is None:
             return None

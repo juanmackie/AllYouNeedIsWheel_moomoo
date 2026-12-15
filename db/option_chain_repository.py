@@ -18,7 +18,9 @@ class OptionChainRepository:
         """Persist a successfully discovered range, including an empty directory."""
         with pooled_connection(self.db_path) as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO option_contracts VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO option_contracts "
+                "(symbol, market_date, window_start, window_end, contracts_json, fetched_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 (symbol, market_date, start, end, json.dumps(contracts), datetime.now(timezone.utc).isoformat()),
             )
             conn.commit()

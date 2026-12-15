@@ -258,6 +258,16 @@ def create_tables(conn):
         conn.commit()
 
 
+def _check_schema_version(current_version):
+    """Refuse a database written by a newer build; log and continue at the current one."""
+    if current_version > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Database schema version {current_version} is newer than this build supports "
+            f"({SCHEMA_VERSION}); refusing to open it instead of misreading data."
+        )
+    logger.info("Database schema already at version %s", current_version)
+
+
 def migrate_database(db_path):
     try:
         with pooled_connection(db_path) as conn:
@@ -265,7 +275,7 @@ def migrate_database(db_path):
 
             current_version = cursor.execute("PRAGMA user_version").fetchone()[0]
             if current_version >= SCHEMA_VERSION:
-                logger.info("Database schema already at version %s", current_version)
+                _check_schema_version(current_version)
                 return
 
             if current_version < 1:
