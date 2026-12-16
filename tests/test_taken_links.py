@@ -10,7 +10,9 @@ stays unknown", and unusable rows skipped rather than reinterpreted.
 import os
 import shutil
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -170,6 +172,21 @@ class TestTakenLinkPersistence(unittest.TestCase):
         self.assertTrue(again["idempotent"])
         self.assertEqual(again["link"]["link_key"], first["link"]["link_key"])
         self.assertEqual(len(self.db.get_trade_events(event_type=TAKEN_EVENT_TYPE, env=ENV, account_id=ACCOUNT)), 1)
+
+    def test_concurrent_records_store_exactly_one_link(self):
+        """Two simultaneous POSTs must not both pass the idempotency read."""
+        barrier = threading.Barrier(2)
+
+        def record():
+            barrier.wait(timeout=10)
+            return self._record()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [future.result(timeout=30) for future in [pool.submit(record), pool.submit(record)]]
+
+        self.assertEqual(sorted(result["idempotent"] for result in results), [False, True])
+        rows = self.db.get_trade_events(event_type=TAKEN_EVENT_TYPE, env=ENV, account_id=ACCOUNT)
+        self.assertEqual(len(rows), 1)
 
     def test_a_different_run_is_a_separate_link(self):
         self._record()
@@ -381,6 +398,26 @@ class TestTakenLinkRoute(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["link"]["run_id"], RUN_ID)
         self.db.save_trade_event.assert_called_once()
+
+    def test_links_an_older_run_found_by_direct_lookup(self):
+        # A run older than the newest history page: the bounded scan would miss it.
+        self.db.get_run_snapshot.return_value = self._snapshot()
+        with self.app.test_client() as client:
+            response = client.post("/api/run/taken", json=self._body())
+
+        self.assertEqual(response.status_code, 200)
+        self.db.get_run_snapshot.assert_called_once_with(RUN_ID, env=ENV, account_id=ACCOUNT)
+        self.db.get_run_snapshots.assert_not_called()
+        self.db.save_trade_event.assert_called_once()
+
+    def test_unknown_run_is_still_not_found_after_direct_lookup(self):
+        self.db.get_run_snapshot.return_value = None
+        self.db.get_run_snapshots.return_value = []
+        with self.app.test_client() as client:
+            response = client.post("/api/run/taken", json=self._body())
+
+        self.assertEqual(response.status_code, 404)
+        self.db.save_trade_event.assert_not_called()
 
     def test_rejects_contract_outside_the_shortlist(self):
         self.db.get_run_snapshots.return_value = [self._snapshot()]

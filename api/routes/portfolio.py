@@ -153,12 +153,19 @@ def get_weekly_income():
         results = get_portfolio_service().get_weekly_option_income()
 
         if results.get("error"):
-            payload = {"error": results["error"], "positions": [], "total_income": 0, "positions_count": 0}
+            payload = {"positions": [], "total_income": 0, "positions_count": 0}
             if _is_real_account_unavailable(results["error"]):
-                payload["error_code"] = "real_account_unavailable"
-                payload["opend_status"] = {"status": "real_account_unavailable", "message": results["error"]}
-                return jsonify(payload), 503
-            return jsonify(payload), 500
+                return error_response(
+                    results["error"],
+                    status_code=503,
+                    error_code="real_account_unavailable",
+                    opend_status={
+                        "status": "real_account_unavailable",
+                        "message": "Configured REAL account is unavailable",
+                    },
+                    **payload,
+                )
+            return error_response(results["error"], status_code=500, **payload)
 
         return jsonify(attach_source_policy(results, build_account_source_policy("weekly_income"))), 200
     except Exception as e:

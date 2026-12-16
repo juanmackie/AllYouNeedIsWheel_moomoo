@@ -1247,6 +1247,31 @@ class TestRunPublicationAtomicity(unittest.TestCase):
         self.assertIsNotNone(self.db.get_latest_snapshot(env="REAL", account_id="acct1"))
         self.assertIsNone(self.db.get_latest_portfolio_snapshot(env="REAL", account_id="acct1"))
 
+    def test_run_snapshot_lookup_is_identity_scoped(self):
+        self.db.save_run_publication(self._run_snapshot("run-1", "acct1"))
+        self.db.save_run_publication(self._run_snapshot("run-2", "acct2"))
+
+        self.assertEqual(self.db.get_run_snapshot("run-2", env="REAL", account_id="acct2")["run"]["run_id"], "run-2")
+        self.assertIsNone(self.db.get_run_snapshot("run-2", env="REAL", account_id="acct1"))
+        self.assertIsNone(self.db.get_run_snapshot("unknown", env="REAL", account_id="acct1"))
+
+    def test_previous_run_snapshot_is_the_immediately_older_publication(self):
+        self.db.save_run_publication(self._run_snapshot("run-1", "acct1", "2026-01-01T00:00:01+00:00"))
+        self.db.save_run_publication(self._run_snapshot("run-2", "acct1", "2026-01-02T00:00:01+00:00"))
+        self.db.save_run_publication(self._run_snapshot("run-3", "acct1", "2026-01-03T00:00:01+00:00"))
+        self.db.save_run_publication(self._run_snapshot("run-x", "acct2", "2026-01-04T00:00:01+00:00"))
+
+        previous = self.db.get_previous_run_snapshot(
+            "run-3", before_published_at="2026-01-03T00:00:01+00:00", env="REAL", account_id="acct1"
+        )
+
+        self.assertEqual(previous["run"]["run_id"], "run-2")
+        self.assertIsNone(
+            self.db.get_previous_run_snapshot(
+                "run-1", before_published_at="2026-01-01T00:00:01+00:00", env="REAL", account_id="acct1"
+            )
+        )
+
 
 class TestIvHistoryStrikeMigration(unittest.TestCase):
     """Schema v12: `iv_history.strike` enables the daily closest-to-ATM series.

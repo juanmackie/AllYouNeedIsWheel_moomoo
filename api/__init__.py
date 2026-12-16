@@ -213,7 +213,9 @@ def _enforce_request_security(req, *, trusted_hosts: frozenset[str], auth_token:
             return _trust_boundary_denied("disallowed_origin")
     if auth_token:
         supplied = _extract_request_secret(req)
-        if not supplied or not hmac.compare_digest(supplied, auth_token):
+        # Compare bytes: compare_digest() raises TypeError on non-ASCII str,
+        # which would turn a bad credential into a 500 instead of a 401.
+        if not supplied or not hmac.compare_digest(supplied.encode("utf-8"), auth_token.encode("utf-8")):
             return _unauthorized_response()
     return None
 

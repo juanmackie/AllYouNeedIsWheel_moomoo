@@ -114,6 +114,36 @@ class TestPortfolioRoutes(unittest.TestCase):
         mock_get_ps.return_value = mock_ps
         response = self.client.get("/api/portfolio/weekly-income")
         self.assertEqual(response.status_code, 500)
+        data = json.loads(response.data)
+        # Default (sanitizing) mode: internal detail stays server-side, the
+        # response keeps its documented payload keys.
+        self.assertEqual(data["error"], "Internal server error")
+        self.assertNotIn("Something failed", response.get_data(as_text=True))
+        self.assertEqual(data["positions"], [])
+        self.assertEqual(data["total_income"], 0)
+        self.assertEqual(data["positions_count"], 0)
+
+    @patch("api.routes.utils.probe_opend_status")
+    @patch("api.routes.portfolio.get_portfolio_service")
+    def test_get_weekly_income_real_account_unavailable_is_sanitized(self, mock_get_ps, mock_probe):
+        mock_probe.return_value = {"status": "connected"}
+        mock_ps = self._mock_connection_available()
+        mock_ps.get_weekly_option_income.return_value = {
+            "error": "requested REAL account 12345678 is unavailable (Nonexisting acc_id)"
+        }
+        mock_get_ps.return_value = mock_ps
+
+        response = self.client.get("/api/portfolio/weekly-income")
+
+        self.assertEqual(response.status_code, 503)
+        data = json.loads(response.data)
+        self.assertEqual(data["error_code"], "real_account_unavailable")
+        self.assertEqual(data["opend_status"]["status"], "real_account_unavailable")
+        self.assertEqual(data["opend_status"]["message"], "Configured REAL account is unavailable")
+        self.assertEqual(data["error"], "Internal server error")
+        text = response.get_data(as_text=True)
+        self.assertNotIn("12345678", text)
+        self.assertNotIn("Nonexisting acc_id", text)
 
 
 class TestPortfolioHistoryRoute(unittest.TestCase):

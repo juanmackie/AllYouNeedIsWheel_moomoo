@@ -19,6 +19,7 @@ income, and an unfilled link must never look like realized P&L.
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime
 
 from core.utils import normalize_expiration
@@ -30,6 +31,14 @@ PROVENANCE_OWNER_RECORDED = "owner_recorded"
 LINK_SCHEMA_VERSION = 1
 _OPTION_TYPES = ("CALL", "PUT")
 _TRADED_IDENTITY_FIELDS = ("ticker", "option_type", "expiration", "strike")
+
+# Serializes the idempotency check and the insert in record_taken_link().
+# trade_events has no unique constraint on the link key (it lives in details
+# JSON), so two concurrent requests for the same (run, contract) could both
+# pass the read and store duplicates, which later attribution refuses as an
+# owner_link_conflict. The application runs as one process, so a process lock
+# closes that window.
+_RECORD_LOCK = threading.Lock()
 
 
 class TakenLinkError(ValueError):
@@ -289,7 +298,9 @@ def record_taken_link(
 
     ``recommendation`` may be a dict of the signal's contract fields (as stored
     on a snapshot candidate). Returns ``{"link": {...}, "idempotent": bool}``.
-    Raises ``TakenLinkError`` for invalid input or an unavailable database.
+    The existing-link check and the insert are serialized by a process lock,
+    so concurrent calls cannot both store the same link. Raises
+    ``TakenLinkError`` for invalid input or an unavailable database.
     """
     if db is None:
         raise TakenLinkError("database unavailable")
@@ -309,10 +320,6 @@ def record_taken_link(
     traded_normalized = normalize_traded(traded)
     key = link_key(run_id, canonical)
 
-    for existing in read_taken_links(db, env, account_id):
-        if existing["link_key"] == key:
-            return {"link": existing, "idempotent": True}
-
     now_iso = (now or datetime.now()).isoformat()
     row = build_link_row(
         run_id=run_id,
@@ -323,7 +330,11 @@ def record_taken_link(
         account_id=account_id,
         now_iso=now_iso,
     )
-    db.save_trade_event(row)
+    with _RECORD_LOCK:
+        for existing in read_taken_links(db, env, account_id):
+            if existing["link_key"] == key:
+                return {"link": existing, "idempotent": True}
+        db.save_trade_event(row)
     logger.info(
         "Taken link recorded: run=%s contract=%s %s %s%s env=%s",
         run_id,

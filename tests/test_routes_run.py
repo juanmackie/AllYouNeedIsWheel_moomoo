@@ -229,8 +229,8 @@ class TestRunRoute(unittest.TestCase):
             "verdict": "CLOSE",
             "material": {"verdict": "CLOSE"},
         }
-        current = self._run_snapshot("run-b", [held])
-        previous = self._run_snapshot("run-a", [previous_held, resolved])
+        current = self._run_snapshot("run-b", [held], fetched="2026-01-02T00:00:00+00:00")
+        previous = self._run_snapshot("run-a", [previous_held, resolved], fetched="2026-01-01T00:00:00+00:00")
         self.db.get_latest_attempt.return_value = None
         self.db.get_latest_snapshot.return_value = current
         self.db.get_run_snapshots.return_value = [current, previous]
@@ -257,6 +257,43 @@ class TestRunRoute(unittest.TestCase):
             payload = client.get("/api/run").get_json()
 
         self.assertTrue(payload["snapshot"]["changes"]["first_publication"])
+
+    def test_previous_run_uses_the_atomic_lookup_when_available(self):
+        current = self._run_snapshot("run-b", [], fetched="2026-01-02T00:00:00+00:00")
+        previous = self._run_snapshot("run-a", [], fetched="2026-01-01T00:00:00+00:00")
+        self.db.get_latest_attempt.return_value = None
+        self.db.get_latest_snapshot.return_value = current
+        self.db.get_previous_run_snapshot.return_value = previous
+
+        with patch("api.services.config.get_current_identity", return_value=("REAL", "acct-1")):
+            with self.app.test_client() as client:
+                payload = client.get("/api/run").get_json()
+
+        self.assertEqual(payload["snapshot"]["changes"]["previous_run_id"], "run-a")
+        self.db.get_previous_run_snapshot.assert_called_once_with(
+            "run-b",
+            before_published_at=current["run"]["published_at"],
+            env="REAL",
+            account_id="acct-1",
+        )
+        self.db.get_run_snapshots.assert_not_called()
+
+    def test_fallback_never_treats_a_later_publication_as_previous(self):
+        current = self._run_snapshot("run-b", [], fetched="2026-01-02T00:00:00+00:00")
+        newer = self._run_snapshot("run-c", [], fetched="2026-01-03T00:00:00+00:00")
+        self.db.get_latest_attempt.return_value = None
+        self.db.get_latest_snapshot.return_value = current
+        # No usable atomic lookup (the shape a test double or older facade has).
+        self.db.get_previous_run_snapshot.return_value = None
+        self.db.get_run_snapshots.return_value = [newer, current]
+
+        with self.app.test_client() as client:
+            changes = client.get("/api/run").get_json()["snapshot"]["changes"]
+
+        # A publication that landed between the two reads must not be reported
+        # as the previous run (that would swap new/resolved).
+        self.assertTrue(changes["first_publication"])
+        self.assertNotIn("previous_run_id", changes)
 
     def test_revision_token_tracks_publication_and_attempt_stage(self):
         self.db.get_latest_publication_identity.return_value = {

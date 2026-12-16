@@ -88,17 +88,11 @@ def _changes_for_run(db, view, env, account_id) -> dict | None:
 
     run = (view or {}).get("run") or {}
     current_run_id = str(run.get("run_id") or "")
-    if db is None or not current_run_id or not hasattr(db, "get_run_snapshots"):
+    if db is None or not current_run_id:
         return None
-    previous = None
+    current_published_at = str(run.get("published_at") or "") or None
     try:
-        for stored in db.get_run_snapshots(env=env, account_id=account_id, limit=2) or []:
-            candidate = recompute_effective_snapshot(stored)
-            candidate_run = (candidate or {}).get("run") or {}
-            candidate_run_id = str(candidate_run.get("run_id") or "")
-            if candidate_run_id and candidate_run_id != current_run_id:
-                previous = candidate
-                break
+        previous = _previous_run_snapshot(db, current_run_id, current_published_at, env, account_id)
     except Exception as exc:  # a diff must never break the run view
         logger.warning("Run change diff unavailable: %s", exc)
         return None
@@ -122,6 +116,70 @@ def _changes_for_run(db, view, env, account_id) -> dict | None:
         current_run_id=current_run_id,
     )
     return diff
+
+
+def _published_at(value) -> datetime | None:
+    """Parse a stored ISO publication time; None when absent or malformed."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _published_after(candidate_at, current_at) -> bool:
+    """True only when both times are comparable and the candidate is newer."""
+    candidate = _published_at(candidate_at)
+    current = _published_at(current_at)
+    if candidate is None or current is None:
+        return False
+    return candidate > current
+
+
+def _previous_run_snapshot(db, current_run_id, current_published_at, env, account_id):
+    """The newest stored run older than the one on screen, or None.
+
+    Prefers the atomic repository lookup. A handle without a usable result
+    (test double, older facade) falls back to the bounded history scan, which
+    skips any candidate published after the current run so an intervening
+    publication can never invert the diff.
+    """
+    reader = getattr(db, "get_previous_run_snapshot", None)
+    if callable(reader):
+        try:
+            stored = reader(
+                current_run_id,
+                before_published_at=current_published_at,
+                env=env,
+                account_id=account_id,
+            )
+        except Exception as exc:
+            logger.warning("Previous run lookup unavailable: %s", exc)
+            stored = None
+        if isinstance(stored, dict):
+            candidate = recompute_effective_snapshot(stored)
+            candidate_run = (candidate or {}).get("run") or {}
+            candidate_run_id = str(candidate_run.get("run_id") or "")
+            if candidate_run_id and candidate_run_id != current_run_id:
+                return candidate
+
+    if not hasattr(db, "get_run_snapshots"):
+        return None
+    for stored in db.get_run_snapshots(env=env, account_id=account_id, limit=2) or []:
+        candidate = recompute_effective_snapshot(stored)
+        candidate_run = (candidate or {}).get("run") or {}
+        candidate_run_id = str(candidate_run.get("run_id") or "")
+        if not candidate_run_id or candidate_run_id == current_run_id:
+            continue
+        if _published_after(candidate_run.get("published_at"), current_published_at):
+            continue
+        return candidate
+    return None
 
 
 @bp.route("/revision", methods=["GET"])
@@ -272,7 +330,22 @@ def _find_published_run_view(db, run_id, env, account_id) -> dict | None:
     contract must have been in that run's shortlist.
     """
     requested = str(run_id or "").strip()
-    if db is None or not requested or not hasattr(db, "get_run_snapshots"):
+    if db is None or not requested:
+        return None
+    reader = getattr(db, "get_run_snapshot", None)
+    if callable(reader):
+        try:
+            stored = reader(requested, env=env, account_id=account_id)
+        except Exception:
+            stored = None
+        # A real lookup answers for the whole history, not just the newest
+        # page. Test doubles return a non-dict, so they keep the bounded scan.
+        if isinstance(stored, dict):
+            view = recompute_effective_snapshot(stored)
+            if isinstance(view, dict) and str((view.get("run") or {}).get("run_id") or "") == requested:
+                return view
+            return None
+    if not hasattr(db, "get_run_snapshots"):
         return None
     try:
         snapshots = db.get_run_snapshots(env=env, account_id=account_id, limit=500) or []

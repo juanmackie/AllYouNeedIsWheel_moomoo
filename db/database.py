@@ -43,6 +43,15 @@ def _identity_clause(env, account_id):
     return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
 
 
+def _parse_snapshot_json(raw):
+    """Decode one stored snapshot; unusable JSON is absent, never partial."""
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 DEFAULT_RETENTION_DAYS = {
     "option_contracts": ("fetched_at", 7),
     "option_chain_snapshots": ("as_of", 14),
@@ -437,13 +446,55 @@ class OptionsDatabase:
         snapshots = []
         with pooled_connection(self.db_path) as conn:
             for (raw,) in conn.execute(sql, params).fetchall():
-                try:
-                    parsed = json.loads(raw)
-                except (TypeError, ValueError):
-                    continue
-                if isinstance(parsed, dict):
+                parsed = _parse_snapshot_json(raw)
+                if parsed is not None:
                     snapshots.append(parsed)
         return snapshots
+
+    def get_run_snapshot(self, run_id, env=None, account_id=None):
+        """Return one published snapshot by run id for this identity, or None.
+
+        Direct lookup so a valid older run stays reachable after the bounded
+        history window has moved past it. Identity-scoped like every other
+        run-metadata read: another account's run is not found here.
+        """
+        requested = str(run_id or "").strip()
+        if not requested:
+            return None
+        where, params = _identity_clause(env, account_id)
+        sql = "SELECT snapshot_json FROM run_metadata"
+        sql += (where + " AND run_id = ?") if where else " WHERE run_id = ?"
+        params.append(requested)
+        sql += " LIMIT 1"
+        with pooled_connection(self.db_path) as conn:
+            row = conn.execute(sql, params).fetchone()
+        if row is None:
+            return None
+        return _parse_snapshot_json(row[0])
+
+    def get_previous_run_snapshot(self, before_run_id, before_published_at=None, env=None, account_id=None):
+        """Return the newest snapshot published before one run, or None.
+
+        One query replaces the read-two-newest-and-assume-the-second pattern:
+        a refresh may publish between those reads, which would make the
+        "previous" candidate newer than the current run. Excludes the current
+        ``run_id`` and, when given, every row whose ``published_at`` is not
+        strictly older. Identity-scoped and newest first.
+        """
+        clauses = ["run_id != ?"]
+        params = [str(before_run_id or "")]
+        if before_published_at:
+            clauses.append("published_at < ?")
+            params.append(str(before_published_at))
+        where, identity_params = _identity_clause(env, account_id)
+        sql = "SELECT snapshot_json FROM run_metadata"
+        sql += (where + " AND " + " AND ".join(clauses)) if where else " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY published_at DESC, generated_at DESC LIMIT 1"
+        with pooled_connection(self.db_path) as conn:
+            row = conn.execute(sql, identity_params + params).fetchone()
+        if row is None:
+            return None
+        return _parse_snapshot_json(row[0])
 
     def save_refresh_attempt(self, attempt):
         """Persist a RefreshAttempt row.

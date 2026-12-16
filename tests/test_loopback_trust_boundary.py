@@ -174,6 +174,29 @@ class TestRemoteTrustedHostAndAuthBoundary(unittest.TestCase):
         )
         self.assertEqual(authed.status_code, 200)
 
+    def test_non_ascii_credentials_are_rejected_without_a_server_error(self):
+        from api import create_app
+
+        app = create_app(
+            {
+                "TESTING": True,
+                "WHEEL_TRUSTED_HOSTS": "truenas.local",
+                "WHEEL_AUTH_TOKEN": "top-secret-token",
+            }
+        )
+        client = app.test_client()
+        basic = base64.b64encode("wheel:café".encode("utf-8")).decode("ascii")
+
+        for header in ("Bearer café", f"Basic {basic}"):
+            with self.subTest(header=header):
+                response = client.get(
+                    "/api/run",
+                    headers={"Host": "truenas.local", "Authorization": header},
+                )
+                # A non-ASCII credential is simply wrong; it must not raise in
+                # compare_digest and turn into a 500.
+                self.assertEqual(response.status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()
