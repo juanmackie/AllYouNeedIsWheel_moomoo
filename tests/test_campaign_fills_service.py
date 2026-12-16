@@ -182,6 +182,22 @@ def test_refresh_fill_evidence_persists_pulled_deals(database):
     assert all(fill["fees"] is not None for fill in fills)
 
 
+def test_fill_ingestion_remembers_the_resolved_identity(database):
+    assert database.get_portfolio_identity("REAL") == ""
+
+    FillsService(_broker(deals=[]), database).ingest_history_fills(history_start="2025-01-01")
+
+    assert database.get_portfolio_identity("REAL") == OPAQUE
+
+
+def test_cash_flow_refresh_remembers_the_resolved_identity(database):
+    FillsService(_cash_flow_broker(), database).refresh_cash_flows(
+        history_start="2026-10-01", max_days=1, today=WEDNESDAY
+    )
+
+    assert database.get_portfolio_identity("REAL") == OPAQUE
+
+
 def test_backfill_counts_a_deal_repeated_across_overlapping_windows_once(database):
     # The fake broker returns the same deals for every backfill window, like a
     # boundary day that two overlapping windows both contain.

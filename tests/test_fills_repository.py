@@ -10,7 +10,7 @@ import unittest
 
 from db.database import OptionsDatabase
 from db.fills_repository import CashFlowRepository, FillsRepository
-from db.schema import migrate_database
+from db.schema import SCHEMA_VERSION, migrate_database
 from db.sqlite_pool import close_connection_pool
 
 
@@ -59,7 +59,7 @@ class TestFillsRepository(unittest.TestCase):
             self.assertIn("option_fills", tables)
             self.assertIn("account_cash_flows", tables)
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            self.assertEqual(version, 13)
+            self.assertEqual(version, SCHEMA_VERSION)
         finally:
             conn.close()
 
@@ -90,7 +90,7 @@ class TestFillsRepository(unittest.TestCase):
         conn = sqlite3.connect(self.db_path)
         try:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            self.assertEqual(version, 13)
+            self.assertEqual(version, SCHEMA_VERSION)
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("option_fills", tables)
             self.assertIn("account_cash_flows", tables)
@@ -131,6 +131,23 @@ class TestFillsRepository(unittest.TestCase):
         self.assertEqual([r["fill_id"] for r in rows_a], ["D1"])
         rows_b = self.repo.get_fills(env="REAL", account_id="acctB")
         self.assertEqual([r["fill_id"] for r in rows_b], ["D2"])
+
+    def test_same_broker_deal_id_in_two_accounts_persists_per_identity(self):
+        inserted = self.repo.save_fills([_fill_row("D1", account_id="acctA"), _fill_row("D1", account_id="acctB")])
+        self.assertEqual(inserted, 2)
+        # Re-ingesting one account's deal stays idempotent.
+        self.assertEqual(self.repo.save_fills([_fill_row("D1", account_id="acctA")]), 0)
+        self.assertEqual(len(self.repo.get_fills(env="REAL", account_id="acctA")), 1)
+        self.assertEqual(len(self.repo.get_fills(env="REAL", account_id="acctB")), 1)
+
+    def test_fee_update_is_scoped_to_one_account(self):
+        self.repo.save_fills([_fill_row("D1", account_id="acctA"), _fill_row("D1", account_id="acctB")])
+
+        updated = self.repo.update_fill_fees({"D1": 2.0}, env="REAL", account_id="acctA")
+
+        self.assertEqual(updated, 1)
+        self.assertAlmostEqual(self.repo.get_fills(env="REAL", account_id="acctA")[0]["fees"], 2.0)
+        self.assertIsNone(self.repo.get_fills(env="REAL", account_id="acctB")[0]["fees"])
 
     def test_fees_start_null_and_update_only_once(self):
         self.repo.save_fills([_fill_row("D1", order_id="O1")])
@@ -202,6 +219,126 @@ class TestCashFlowRepository(unittest.TestCase):
         self.assertEqual(len(flows_b), 1)
 
         self.assertEqual(self.db.get_cash_flows(env="REAL", account_id="acctA")[0]["amount"], 1000.0)
+
+    def test_same_cashflow_id_in_two_accounts_persists_per_identity(self):
+        inserted = self.repo.save_cash_flows(
+            [self._flow("CF1", account_id="acctA"), self._flow("CF1", account_id="acctB")]
+        )
+        self.assertEqual(inserted, 2)
+        self.assertEqual(self.repo.save_cash_flows([self._flow("CF1", account_id="acctA")]), 0)
+        self.assertEqual(len(self.repo.get_cash_flows(env="REAL", account_id="acctA")), 1)
+        self.assertEqual(len(self.repo.get_cash_flows(env="REAL", account_id="acctB")), 1)
+
+
+class TestFillsIdentityMigration(unittest.TestCase):
+    """Schema v14: broker deal/cash-flow ids are unique per account, not globally."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.db_path = os.path.join(self.temp_dir, "test_v14.db")
+
+    def tearDown(self):
+        close_connection_pool(self.db_path)
+        if os.path.exists(self.db_path):
+            os.remove(self.db_path)
+        os.rmdir(self.temp_dir)
+
+    def _seed_v13_shape(self):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.executescript("""
+                CREATE TABLE option_fills (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    fill_id TEXT NOT NULL UNIQUE,
+                    env TEXT NOT NULL DEFAULT '',
+                    account_id TEXT NOT NULL DEFAULT '',
+                    ticker TEXT NOT NULL,
+                    captured_at TEXT NOT NULL,
+                    ingested_at TEXT NOT NULL,
+                    fees REAL,
+                    created_at TEXT DEFAULT (datetime('now'))
+                );
+                CREATE INDEX idx_option_fills_account_time ON option_fills(env, account_id, captured_at);
+                INSERT INTO option_fills (fill_id, env, account_id, ticker, captured_at, ingested_at, fees, created_at)
+                VALUES ('D1', 'REAL', 'acctA', 'AAPL', '2026-08-01 14:30:00', '2026-08-01 15:00:00', 1.25, '2026-08-01 15:00:00');
+                CREATE TABLE account_cash_flows (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    cashflow_id TEXT NOT NULL UNIQUE,
+                    clearing_date TEXT NOT NULL,
+                    env TEXT NOT NULL DEFAULT '',
+                    account_id TEXT NOT NULL DEFAULT '',
+                    amount REAL NOT NULL DEFAULT 0,
+                    created_at TEXT DEFAULT (datetime('now'))
+                );
+                INSERT INTO account_cash_flows (cashflow_id, clearing_date, env, account_id, amount, created_at)
+                VALUES ('CF1', '2026-08-01', 'REAL', 'acctA', 1000.0, '2026-08-01 15:00:00');
+                PRAGMA user_version = 13;
+            """)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def test_v13_shape_migrates_to_composite_identity_uniqueness(self):
+        self._seed_v13_shape()
+        migrate_database(self.db_path)
+        migrate_database(self.db_path)  # idempotent: already at v14
+
+        conn = sqlite3.connect(self.db_path)
+        try:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+            # Rows keep their ids, values, and timestamps.
+            self.assertEqual(
+                conn.execute(
+                    "SELECT id, fill_id, env, account_id, ticker, fees, created_at FROM option_fills"
+                ).fetchone(),
+                (1, "D1", "REAL", "acctA", "AAPL", 1.25, "2026-08-01 15:00:00"),
+            )
+            self.assertEqual(
+                conn.execute("SELECT id, cashflow_id, env, account_id, amount FROM account_cash_flows").fetchone(),
+                (1, "CF1", "REAL", "acctA", 1000.0),
+            )
+            unique_columns = {
+                tuple(row[2] for row in conn.execute(f"PRAGMA index_info({index[1]})").fetchall())
+                for index in conn.execute("PRAGMA index_list(option_fills)").fetchall()
+                if index[2]
+            }
+            self.assertIn(("env", "account_id", "fill_id"), unique_columns)
+            # The same deal id in another account is a different evidence row...
+            conn.execute(
+                "INSERT INTO option_fills (fill_id, env, account_id, ticker, captured_at, ingested_at) "
+                "VALUES ('D1', 'REAL', 'acctB', 'AAPL', '2026-08-01 14:30:00', '2026-08-01 15:00:00')"
+            )
+            # ...while re-ingesting one account's deal stays a no-op...
+            conn.execute(
+                "INSERT OR IGNORE INTO option_fills (fill_id, env, account_id, ticker, captured_at, ingested_at) "
+                "VALUES ('D1', 'REAL', 'acctA', 'AAPL', '2026-08-01 14:30:00', '2026-08-01 15:00:00')"
+            )
+            # ...and the AUTOINCREMENT sequence follows the rebuilt table.
+            conn.execute(
+                "INSERT INTO option_fills (fill_id, env, account_id, ticker, captured_at, ingested_at) "
+                "VALUES ('D3', 'REAL', 'acctA', 'MSFT', '2026-08-02 14:30:00', '2026-08-02 15:00:00')"
+            )
+            ids = dict(conn.execute("SELECT fill_id, id FROM option_fills WHERE account_id = 'acctA'").fetchall())
+            self.assertEqual(ids["D1"], 1)
+            # A new row keeps counting past the preserved ids (an ignored
+            # duplicate may consume one AUTOINCREMENT value, never a collision).
+            self.assertGreater(ids["D3"], 2)
+            self.assertEqual(
+                conn.execute(
+                    "SELECT COUNT(*) FROM option_fills WHERE fill_id = 'D1' AND account_id = 'acctA'"
+                ).fetchone()[0],
+                1,
+            )
+            # Cash flows get the same composite identity key.
+            conn.execute(
+                "INSERT INTO account_cash_flows (cashflow_id, clearing_date, env, account_id, amount) "
+                "VALUES ('CF1', '2026-08-01', 'REAL', 'acctB', 500.0)"
+            )
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM account_cash_flows WHERE cashflow_id = 'CF1'").fetchone()[0], 2
+            )
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

@@ -85,8 +85,12 @@ def _service_unavailable_response(message, fallback_message):
     error_message = message or fallback_message
     extra = {}
     if _is_real_account_unavailable(error_message):
+        # The raw broker text can name account ids; keep it server-side only.
         extra["error_code"] = "real_account_unavailable"
-        extra["opend_status"] = {"status": "real_account_unavailable", "message": error_message}
+        extra["opend_status"] = {
+            "status": "real_account_unavailable",
+            "message": "Configured REAL account is unavailable",
+        }
     return error_response(error_message, status_code=503, **extra)
 
 
@@ -198,7 +202,7 @@ def get_portfolio_history():
 
         from api.services.config import get_current_identity
 
-        identity_env, identity_account = get_current_identity()
+        identity_env, identity_account = get_current_identity(db)
         history = _positive_nav_history(
             db.get_portfolio_history(limit=limit, env=identity_env, account_id=identity_account)
         )

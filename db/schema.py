@@ -4,7 +4,61 @@ from .sqlite_pool import pooled_connection
 
 logger = logging.getLogger("db.schema")
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
+
+# Account-scoped evidence tables. Broker deal/cash-flow ids are unique per
+# account, not globally, so uniqueness is composite over the row identity.
+_OPTION_FILLS_DDL = """
+CREATE TABLE IF NOT EXISTS __TABLE__ (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    fill_id      TEXT NOT NULL,
+    order_id     TEXT NOT NULL DEFAULT '',
+    run_id       TEXT NOT NULL DEFAULT '',
+    captured_at  TEXT NOT NULL,
+    ingested_at  TEXT NOT NULL,
+    env          TEXT NOT NULL DEFAULT '',
+    account_id   TEXT NOT NULL DEFAULT '',
+    ticker       TEXT NOT NULL,
+    security_type TEXT NOT NULL DEFAULT '',
+    contract_key TEXT NOT NULL DEFAULT '',
+    option_type  TEXT NOT NULL DEFAULT '',
+    strike       REAL,
+    expiration   TEXT NOT NULL DEFAULT '',
+    side         TEXT NOT NULL DEFAULT '',
+    qty          REAL NOT NULL DEFAULT 0,
+    price        REAL NOT NULL DEFAULT 0,
+    fees         REAL,
+    raw_json     TEXT NOT NULL DEFAULT '{}',
+    created_at   TEXT DEFAULT (datetime('now')),
+    UNIQUE(env, account_id, fill_id)
+)
+"""
+_OPTION_FILLS_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS idx_option_fills_account_time ON option_fills(env, account_id, captured_at)",
+    "CREATE INDEX IF NOT EXISTS idx_option_fills_contract_time ON option_fills(ticker, contract_key, captured_at)",
+)
+_ACCOUNT_CASH_FLOWS_DDL = """
+CREATE TABLE IF NOT EXISTS __TABLE__ (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    cashflow_id    TEXT NOT NULL,
+    clearing_date  TEXT NOT NULL,
+    settlement_date TEXT NOT NULL DEFAULT '',
+    currency       TEXT NOT NULL DEFAULT '',
+    direction      TEXT NOT NULL DEFAULT '',
+    flow_type      TEXT NOT NULL DEFAULT '',
+    amount         REAL NOT NULL DEFAULT 0,
+    remark         TEXT NOT NULL DEFAULT '',
+    env            TEXT NOT NULL DEFAULT '',
+    account_id     TEXT NOT NULL DEFAULT '',
+    raw_json       TEXT NOT NULL DEFAULT '{}',
+    created_at     TEXT DEFAULT (datetime('now')),
+    UNIQUE(env, account_id, cashflow_id)
+)
+"""
+_ACCOUNT_CASH_FLOW_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS idx_account_cash_flows_account_date "
+    "ON account_cash_flows(env, account_id, clearing_date)",
+)
 
 
 def create_tables(conn):
@@ -196,66 +250,62 @@ def create_tables(conn):
     # is the idempotency key; env/account_id scope rows to one account (C04).
     # fees is NULL until the order-level fee query resolves it — unknown fees
     # are distinct from zero fees.
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS option_fills (
-            id           INTEGER PRIMARY KEY AUTOINCREMENT,
-            fill_id      TEXT NOT NULL UNIQUE,
-            order_id     TEXT NOT NULL DEFAULT '',
-            run_id       TEXT NOT NULL DEFAULT '',
-            captured_at  TEXT NOT NULL,
-            ingested_at  TEXT NOT NULL,
-            env          TEXT NOT NULL DEFAULT '',
-            account_id   TEXT NOT NULL DEFAULT '',
-            ticker       TEXT NOT NULL,
-            security_type TEXT NOT NULL DEFAULT '',
-            contract_key TEXT NOT NULL DEFAULT '',
-            option_type  TEXT NOT NULL DEFAULT '',
-            strike       REAL,
-            expiration   TEXT NOT NULL DEFAULT '',
-            side         TEXT NOT NULL DEFAULT '',
-            qty          REAL NOT NULL DEFAULT 0,
-            price        REAL NOT NULL DEFAULT 0,
-            fees         REAL,
-            raw_json     TEXT NOT NULL DEFAULT '{}',
-            created_at   TEXT DEFAULT (datetime('now'))
-        )
-    """)
-
-    cursor.execute(
-        "CREATE INDEX IF NOT EXISTS idx_option_fills_account_time ON option_fills(env, account_id, captured_at)"
-    )
-
-    cursor.execute(
-        "CREATE INDEX IF NOT EXISTS idx_option_fills_contract_time ON option_fills(ticker, contract_key, captured_at)"
-    )
+    cursor.execute(_OPTION_FILLS_DDL.replace("__TABLE__", "option_fills"))
+    for statement in _OPTION_FILLS_INDEXES:
+        cursor.execute(statement)
 
     # ── Account cash flows (schema v10) — deposits/withdrawals etc. ────────
     # Persisted separately so trading-profit attribution can exclude capital
     # movements by construction (they never enter the P&L arithmetic).
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS account_cash_flows (
-            id             INTEGER PRIMARY KEY AUTOINCREMENT,
-            cashflow_id    TEXT NOT NULL UNIQUE,
-            clearing_date  TEXT NOT NULL,
-            settlement_date TEXT NOT NULL DEFAULT '',
-            currency       TEXT NOT NULL DEFAULT '',
-            direction      TEXT NOT NULL DEFAULT '',
-            flow_type      TEXT NOT NULL DEFAULT '',
-            amount         REAL NOT NULL DEFAULT 0,
-            remark         TEXT NOT NULL DEFAULT '',
-            env            TEXT NOT NULL DEFAULT '',
-            account_id     TEXT NOT NULL DEFAULT '',
-            raw_json       TEXT NOT NULL DEFAULT '{}',
-            created_at     TEXT DEFAULT (datetime('now'))
-        )
-    """)
+    cursor.execute(_ACCOUNT_CASH_FLOWS_DDL.replace("__TABLE__", "account_cash_flows"))
+    for statement in _ACCOUNT_CASH_FLOW_INDEXES:
+        cursor.execute(statement)
 
     cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_account_cash_flows_account_date
-        ON account_cash_flows(env, account_id, clearing_date)
+        CREATE TABLE IF NOT EXISTS option_contracts (
+            symbol TEXT NOT NULL,
+            market_date TEXT NOT NULL,
+            window_start TEXT NOT NULL,
+            window_end TEXT NOT NULL,
+            contracts_json TEXT NOT NULL,
+            fetched_at TEXT NOT NULL,
+            PRIMARY KEY (symbol, market_date, window_start, window_end)
+        )
     """)
     if own_transaction:
         conn.commit()
+
+
+def _table_columns(cursor, table):
+    return [row[1] for row in cursor.execute(f"PRAGMA table_info({table})").fetchall()]
+
+
+def _rebuild_identity_unique_table(cursor, table, ddl, indexes):
+    """Rebuild one account-scoped table so broker ids are unique per identity.
+
+    SQLite cannot alter an inline UNIQUE constraint in place. Copying by
+    explicit column name preserves row ids, timestamps, and fee values; the
+    AUTOINCREMENT sequence follows the renamed table, so the next insert keeps
+    counting. Named indexes are recreated after the rename.
+    """
+    cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,))
+    if cursor.fetchone() is None:
+        return
+    columns = ", ".join(_table_columns(cursor, table))
+    staging = f"{table}__v14"
+    cursor.execute(f"DROP TABLE IF EXISTS {staging}")
+    cursor.execute(ddl.replace("__TABLE__", staging))
+    cursor.execute(f"INSERT INTO {staging} ({columns}) SELECT {columns} FROM {table}")
+    cursor.execute(f"DROP TABLE {table}")
+    cursor.execute(f"ALTER TABLE {staging} RENAME TO {table}")
+    for statement in indexes:
+        cursor.execute(statement)
+
+
+def _migrate_v14(cursor):
+    """Broker deal/cash-flow ids repeat across accounts: scope uniqueness."""
+    _rebuild_identity_unique_table(cursor, "option_fills", _OPTION_FILLS_DDL, _OPTION_FILLS_INDEXES)
+    _rebuild_identity_unique_table(cursor, "account_cash_flows", _ACCOUNT_CASH_FLOWS_DDL, _ACCOUNT_CASH_FLOW_INDEXES)
 
 
 def _check_schema_version(current_version):
@@ -543,12 +593,6 @@ def migrate_database(db_path):
                         created_at   TEXT DEFAULT (datetime('now'))
                     )
                 """)
-                cursor.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_option_fills_account_time ON option_fills(env, account_id, captured_at)"
-                )
-                cursor.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_option_fills_contract_time ON option_fills(ticker, contract_key, captured_at)"
-                )
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS account_cash_flows (
                         id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -566,9 +610,6 @@ def migrate_database(db_path):
                         created_at     TEXT DEFAULT (datetime('now'))
                     )
                 """)
-                cursor.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_account_cash_flows_account_date ON account_cash_flows(env, account_id, clearing_date)"
-                )
                 logger.info("Migration: Created option_fills and account_cash_flows tables for outcome attribution")
                 cursor.execute("PRAGMA user_version = 10")
                 conn.commit()
@@ -616,6 +657,11 @@ def migrate_database(db_path):
                     )
                 """)
                 cursor.execute("PRAGMA user_version = 13")
+                conn.commit()
+
+            if current_version < 14:
+                _migrate_v14(cursor)
+                cursor.execute("PRAGMA user_version = 14")
                 conn.commit()
 
             logger.info("Database migration completed successfully (schema version %s)", SCHEMA_VERSION)

@@ -74,7 +74,7 @@ def get_trade_lifecycle():
         from db.database import OptionsDatabase
 
         db = OptionsDatabase(get_config().get("db_path"))
-        identity_env, identity_account = get_current_identity()
+        identity_env, identity_account = get_current_identity(db)
 
         ticker = request.args.get("ticker")
         event_type = request.args.get("event_type")
@@ -118,7 +118,7 @@ def get_outcome_analytics():
     try:
         from api.services.config import get_current_identity
 
-        identity_env, identity_account = get_current_identity()
+        identity_env, identity_account = get_current_identity(current_app.config.get("database"))
 
         ticker = request.args.get("ticker")
         if ticker:
@@ -204,7 +204,7 @@ def get_account_pnl():
         if database is None:
             return error_response("Database unavailable", status_code=503)
 
-        identity_env, identity_account = get_current_identity()
+        identity_env, identity_account = get_current_identity(database)
         payload = build_account_pnl_payload(database, identity_env, identity_account)
         return success_response(payload)
     except Exception as e:

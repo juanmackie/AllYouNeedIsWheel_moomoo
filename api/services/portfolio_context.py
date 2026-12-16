@@ -191,21 +191,26 @@ class PortfolioContext:
         return context
 
     def _configured_campaign_identity(self):
-        """Resolve the already configured account identity without broker I/O.
+        """Resolve the account identity for campaign basis without broker I/O.
 
         Accepts any config object exposing ``get`` (``config.Config``), not only
-        dicts. Derivation matches ``api.services.config.get_current_identity``.
+        dicts. A configured account wins; otherwise the identity persisted by a
+        refresh is used, so basis reads match the fills written for that book.
+        Derivation matches ``api.services.config.get_current_identity``.
         """
         getter = getattr(self.config, "get", None)
         if not callable(getter):
             return None
-        account_id = getter("account_id")
-        if not account_id:
-            return None
-        from core.wheel_runner import opaque_account_id
-
         env = str(getter("portfolio_env") or getter("env") or "SIMULATE").strip().upper()
-        return env, opaque_account_id(str(account_id).strip())
+        account_id = str(getter("account_id") or "").strip()
+        if account_id:
+            from core.wheel_runner import opaque_account_id
+
+            return env, opaque_account_id(account_id)
+        from api.services.config import stored_portfolio_identity
+
+        stored = stored_portfolio_identity(getattr(self._portfolio_service_provider, "db", None), env)
+        return (env, stored) if stored else None
 
     @staticmethod
     def _merge_campaign_basis(context, campaigns):

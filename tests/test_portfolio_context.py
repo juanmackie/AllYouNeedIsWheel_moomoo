@@ -553,6 +553,40 @@ class TestCampaignIdentityFromConfigObject(unittest.TestCase):
         args = campaign_service.get_campaigns.call_args.args
         self.assertEqual(args[1:3], ("REAL", opaque_account_id("ACC-1")))
 
+    def test_campaigns_use_persisted_identity_when_account_id_is_unset(self):
+        from api.services.portfolio_context import PortfolioContext
+
+        config_provider = Mock()
+        config_provider.config = _ConfigObject({"account_id": "", "portfolio_env": "REAL"})
+        portfolio_provider = Mock()
+        portfolio_provider.db.get_portfolio_identity.return_value = "abcdef123456"
+        ctx = PortfolioContext(portfolio_service_provider=portfolio_provider, config_provider=config_provider)
+        campaign_service = Mock()
+        campaign_service.get_campaigns.return_value = []
+        ctx._campaign_service = campaign_service
+        stock_positions = [{"ticker": "ABC", "symbol": "US.ABC", "security_type": "STK", "qty": 100}]
+
+        ctx._attach_campaigns({"positions": {}}, Mock(), stock_positions=stock_positions)
+
+        args = campaign_service.get_campaigns.call_args.args
+        self.assertEqual(args[1:3], ("REAL", "abcdef123456"))
+
+    def test_campaigns_do_not_claim_persisted_identity_that_is_malformed(self):
+        from api.services.portfolio_context import PortfolioContext
+
+        config_provider = Mock()
+        config_provider.config = _ConfigObject({"account_id": "", "portfolio_env": "REAL"})
+        portfolio_provider = Mock()
+        portfolio_provider.db.get_portfolio_identity.return_value = "not-an-identity"
+        ctx = PortfolioContext(portfolio_service_provider=portfolio_provider, config_provider=config_provider)
+        campaign_service = Mock()
+        ctx._campaign_service = campaign_service
+        stock_positions = [{"ticker": "ABC", "symbol": "US.ABC", "security_type": "STK", "qty": 100}]
+
+        ctx._attach_campaigns({"positions": {}}, Mock(), stock_positions=stock_positions)
+
+        campaign_service.get_campaigns.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

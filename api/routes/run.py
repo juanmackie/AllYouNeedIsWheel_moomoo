@@ -58,7 +58,7 @@ def get_run_state():
     attempt = db.get_latest_attempt() if db is not None else None
     from api.services.config import get_current_identity
 
-    identity_env, identity_account = get_current_identity()
+    identity_env, identity_account = get_current_identity(db)
     snapshot = db.get_latest_snapshot(env=identity_env, account_id=identity_account) if db is not None else None
     view = recompute_effective_snapshot(snapshot)
     # C14: read-time derived field, like eligibility — only what changed since
@@ -194,7 +194,7 @@ def get_run_revision():
     db = _get_db()
     from api.services.config import get_current_identity
 
-    identity_env, identity_account = get_current_identity()
+    identity_env, identity_account = get_current_identity(db)
     attempt = db.get_latest_attempt() if db is not None else None
     identity = None
     if db is not None and hasattr(db, "get_latest_publication_identity"):
@@ -298,7 +298,7 @@ def get_link_suggestions():
     if db is None:
         return error_response("Database not available", status_code=503)
     try:
-        env, account_id = get_current_identity()
+        env, account_id = get_current_identity(db)
         suggestions = suggest_links(db, env, account_id)
     except Exception as exc:
         logger.warning("Link suggestions unavailable: %s", exc)
@@ -403,7 +403,7 @@ def mark_recommendation_taken():
 
     from api.services.config import get_current_identity
 
-    identity_env, identity_account = get_current_identity()
+    identity_env, identity_account = get_current_identity(db)
     view = _find_published_run_view(db, run_id, identity_env, identity_account)
     if view is None:
         return error_response(
@@ -757,7 +757,7 @@ def run_copy_check():
     db = _get_db()
     from api.services.config import get_current_identity
 
-    identity_env, identity_account = get_current_identity()
+    identity_env, identity_account = get_current_identity(db)
     snapshot = db.get_latest_snapshot(env=identity_env, account_id=identity_account) if db is not None else None
     view = recompute_effective_snapshot(snapshot)
     if not isinstance(view, dict) or not view.get("run"):

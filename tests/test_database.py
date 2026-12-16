@@ -109,6 +109,24 @@ class TestOptionsDatabase(unittest.TestCase):
         self.assertEqual(self.db.get_history_fill_coverage("REAL", "opaque-b"), second)
         self.assertNotIn("option_fills", self.db.prune_retained_data())
 
+    def test_portfolio_identity_round_trips_and_is_env_scoped(self):
+        self.assertEqual(self.db.get_portfolio_identity("REAL"), "")
+
+        self.assertTrue(self.db.set_portfolio_identity("REAL", "abcdef123456"))
+
+        self.assertEqual(self.db.get_portfolio_identity("REAL"), "abcdef123456")
+        self.assertEqual(self.db.get_portfolio_identity("SIMULATE"), "")
+        self.assertEqual(self.db.get_setting("portfolio_identity:REAL"), "abcdef123456")
+
+    def test_portfolio_identity_rejects_or_ignores_malformed_values(self):
+        self.assertFalse(self.db.set_portfolio_identity("REAL", "not-an-id"))
+        self.assertFalse(self.db.set_portfolio_identity("REAL", ""))
+        self.assertEqual(self.db.get_portfolio_identity("REAL"), "")
+
+        self.db.set_setting("portfolio_identity:REAL", "too-short")
+
+        self.assertEqual(self.db.get_portfolio_identity("REAL"), "")
+
     def test_database_creation(self):
         """Test that database and tables are created"""
         self.assertTrue(os.path.exists(self.db_path))
@@ -123,7 +141,7 @@ class TestOptionsDatabase(unittest.TestCase):
             self.assertIn(table, actual_tables, f"Missing table: {table}")
 
         cursor.execute("PRAGMA user_version")
-        self.assertEqual(cursor.fetchone()[0], 13)
+        self.assertEqual(cursor.fetchone()[0], SCHEMA_VERSION)
 
         evaluator_tables = {t for t in actual_tables if t.startswith("evaluator_")}
         self.assertEqual(evaluator_tables, set(), f"Evaluator tables should be dropped: {evaluator_tables}")
@@ -1294,7 +1312,7 @@ class TestIvHistoryStrikeMigration(unittest.TestCase):
         try:
             cols = {row[1] for row in conn.execute("PRAGMA table_info(iv_history)")}
             self.assertIn("strike", cols)
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 13)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
         finally:
             conn.close()
 
@@ -1329,7 +1347,7 @@ class TestIvHistoryStrikeMigration(unittest.TestCase):
         try:
             cols = {row[1] for row in conn.execute("PRAGMA table_info(iv_history)")}
             self.assertIn("strike", cols)
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 13)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
             rows = conn.execute("SELECT ticker, implied_volatility, strike FROM iv_history").fetchall()
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0][0], "AAPL")

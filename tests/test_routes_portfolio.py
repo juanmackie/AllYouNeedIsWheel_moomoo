@@ -45,6 +45,28 @@ class TestPortfolioRoutes(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
 
     @patch("api.routes.utils.probe_opend_status")
+    @patch("api.routes.portfolio.get_portfolio_service")
+    def test_get_portfolio_real_account_unavailable_hides_raw_error(self, mock_get_ps, mock_probe):
+        mock_probe.return_value = {"status": "connected"}
+        mock_ps = MagicMock()
+        mock_ps.get_portfolio_summary.return_value = {
+            "error": "requested REAL account 12345678 is unavailable (Nonexisting acc_id)"
+        }
+        mock_ps.last_error = None
+        mock_get_ps.return_value = mock_ps
+
+        response = self.client.get("/api/portfolio/")
+
+        self.assertEqual(response.status_code, 503)
+        data = json.loads(response.data)
+        self.assertEqual(data["error_code"], "real_account_unavailable")
+        self.assertEqual(data["opend_status"]["status"], "real_account_unavailable")
+        self.assertEqual(data["opend_status"]["message"], "Configured REAL account is unavailable")
+        text = response.get_data(as_text=True)
+        self.assertNotIn("12345678", text)
+        self.assertNotIn("Nonexisting acc_id", text)
+
+    @patch("api.routes.utils.probe_opend_status")
     def test_get_portfolio_opend_unavailable(self, mock_probe):
         mock_probe.return_value = {"status": "unavailable", "message": "Not connected"}
         response = self.client.get("/api/portfolio/")
@@ -184,6 +206,19 @@ class TestPortfolioHistoryRoute(unittest.TestCase):
         self.app.config["database"] = None
         response = self.client.get("/api/portfolio/history")
         self.assertEqual(response.status_code, 503)
+
+    @patch("api.services.config.get_config", return_value={"portfolio_env": "SIMULATE", "account_id": ""})
+    def test_history_reads_with_persisted_identity_when_account_is_unconfigured(self, mock_get_config):
+        mock_db = MagicMock()
+        mock_db.get_portfolio_identity.return_value = "abcdef123456"
+        mock_db.get_portfolio_history.return_value = []
+        self.app.config["database"] = mock_db
+
+        response = self.client.get("/api/portfolio/history")
+
+        self.assertEqual(response.status_code, 200)
+        chunk = [dict(c.kwargs) for c in mock_db.get_portfolio_history.call_args_list]
+        self.assertIn("abcdef123456", {row["account_id"] for row in chunk})
 
     def test_growth_baseline_setting_key_is_identity_scoped_and_opaque(self):
         from api.routes.portfolio import _growth_baseline_key

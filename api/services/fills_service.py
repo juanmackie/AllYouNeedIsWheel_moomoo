@@ -214,7 +214,12 @@ class FillsService:
         self._db = database
 
     def _identity(self):
-        return self._connection.resolve_portfolio_identity()
+        env, opaque_account = self._connection.resolve_portfolio_identity()
+        try:
+            self._db.set_portfolio_identity(env, opaque_account)
+        except Exception as exc:  # remembering is best effort; ingestion proceeds
+            logger.debug("Could not persist resolved portfolio identity: %s", exc)
+        return env, opaque_account
 
     def ingest_history_fills(self, days: int | None = None, history_start: str | None = None) -> dict:
         """Ingest broker fills incrementally; idempotent per broker deal id.
@@ -383,7 +388,7 @@ class FillsService:
                 fills = self._db.get_fills(env=env, account_id=opaque_account, order_id=order_id)
                 if fills:
                     allocation = self._allocate_order_fee(fee_by_order[order_id], fills)
-                    updated += self._db.update_fill_fees(allocation)
+                    updated += self._db.update_fill_fees(allocation, env=env, account_id=opaque_account)
         return updated, complete
 
     @staticmethod

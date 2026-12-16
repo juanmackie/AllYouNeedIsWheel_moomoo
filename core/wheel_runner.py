@@ -220,6 +220,21 @@ class WheelRunner:
         except Exception as exc:  # never let attempt bookkeeping kill a refresh
             logger.warning(f"Failed to persist refresh attempt: {exc}")
 
+    def _remember_portfolio_identity(self, env, account_id):
+        """Remember the resolved identity for reads that lack a configured account.
+
+        Returns the opaque id used by this run. A database that cannot store it
+        is a read-scope gap, not a reason to fail the refresh.
+        """
+        opaque = opaque_account_id(account_id)
+        setter = getattr(self._db, "set_portfolio_identity", None)
+        if callable(setter):
+            try:
+                setter(env, opaque)
+            except Exception as exc:
+                logger.warning("Could not persist portfolio identity: %s", exc)
+        return opaque
+
     def queue_refresh_attempt(self) -> RefreshAttempt:
         """Persist and return the identity for a refresh before its worker starts."""
         attempt = RefreshAttempt(attempt_id=uuid.uuid4().hex[:16], run_id=None, state=ATTEMPT_QUEUED)
@@ -251,7 +266,7 @@ class WheelRunner:
                 raise RuntimeError("Moomoo OpenD connection unavailable")
 
             account_id = resolve_account(conn, self._config)
-            opaque = opaque_account_id(account_id)
+            opaque = self._remember_portfolio_identity(env, account_id)
             if self._fills_ingest_provider is not None:
                 try:
                     self._fills_ingest_provider()

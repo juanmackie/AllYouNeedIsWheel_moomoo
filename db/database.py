@@ -43,6 +43,12 @@ def _identity_clause(env, account_id):
     return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
 
 
+def _valid_opaque_account_id(value):
+    """Whether ``value`` is a stored opaque identity (12 lowercase hex chars)."""
+    text = str(value or "").strip()
+    return len(text) == 12 and all(char in "0123456789abcdef" for char in text)
+
+
 def _parse_snapshot_json(raw):
     """Decode one stored snapshot; unusable JSON is absent, never partial."""
     try:
@@ -153,12 +159,12 @@ class OptionsDatabase:
 
         with pooled_connection(self.db_path) as conn:
             # A fresh database (no tables yet) gets the current shape from
-            # create_tables except the newest migration's objects
-            # (option_contracts, v13). Stamping SCHEMA_VERSION - 1 lets
-            # migrate_database add only those instead of walking every
-            # historical block (13 commits, table rebuilds) over tables that
-            # were just created. Databases with existing tables — including
-            # legacy ones still at user_version 0 — keep the full walk.
+            # create_tables. Stamping SCHEMA_VERSION - 1 lets migrate_database
+            # run only the newest migration (v14: rebuild the fills tables with
+            # per-identity uniqueness) instead of walking every historical
+            # block (table rebuilds included) over tables that were just
+            # created. Databases with existing tables — including legacy ones
+            # still at user_version 0 — keep the full walk.
             is_fresh = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0] == 0
             create_tables(conn)
             if is_fresh:
@@ -252,6 +258,36 @@ class OptionsDatabase:
                 (key, value),
             )
             conn.commit()
+
+    @staticmethod
+    def _portfolio_identity_key(env):
+        return f"portfolio_identity:{str(env or '').strip().upper()}"
+
+    def get_portfolio_identity(self, env):
+        """Return the last resolved opaque account for this environment, or ''.
+
+        Writes resolve the broker account; reads may run without a configured
+        ``account_id``. Remembering the resolved identity per env keeps those
+        reads scoped to the same book instead of merging every account in the
+        env. A missing, malformed, or unreadable value is unknown, not a guess.
+        """
+        try:
+            stored = self.get_setting(self._portfolio_identity_key(env), "")
+        except Exception as exc:
+            logger.debug("Portfolio identity unavailable: %s", exc)
+            return ""
+        return str(stored) if _valid_opaque_account_id(stored) else ""
+
+    def set_portfolio_identity(self, env, opaque_account):
+        """Remember one resolved opaque account per environment (best effort)."""
+        if not _valid_opaque_account_id(opaque_account):
+            return False
+        try:
+            self.set_setting(self._portfolio_identity_key(env), str(opaque_account).strip())
+        except Exception as exc:
+            logger.debug("Could not persist portfolio identity: %s", exc)
+            return False
+        return True
 
     @staticmethod
     def _history_coverage_key(env, account_id):
@@ -699,8 +735,8 @@ class OptionsDatabase:
     def get_latest_fill_captured_at(self, env=None, account_id=None):
         return self._fills.get_latest_fill_captured_at(env=env, account_id=account_id)
 
-    def update_fill_fees(self, fee_by_fill_id) -> int:
-        return self._fills.update_fill_fees(fee_by_fill_id)
+    def update_fill_fees(self, fee_by_fill_id, env=None, account_id=None) -> int:
+        return self._fills.update_fill_fees(fee_by_fill_id, env=env, account_id=account_id)
 
     def get_order_ids_missing_fees(self, env=None, account_id=None):
         return self._fills.get_order_ids_missing_fees(env=env, account_id=account_id)

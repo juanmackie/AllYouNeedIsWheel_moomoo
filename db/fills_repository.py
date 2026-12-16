@@ -1,14 +1,15 @@
-"""Account-scoped broker fill and cash-flow persistence (schema v10).
+"""Account-scoped broker fill and cash-flow persistence (schema v14).
 
 Verified broker evidence for outcome measurement:
 
 - ``option_fills`` — one row per broker deal (options and underlying stock),
-  keyed by the broker deal id (``fill_id``) so re-ingestion is idempotent.
-  ``fees`` stays NULL until the order-level fee query resolves it: unknown
-  fees are distinct from zero fees.
+  unique per (env, account_id, broker deal id) so re-ingestion is idempotent
+  without merging accounts whose deal ids repeat. ``fees`` stays NULL until
+  the order-level fee query resolves it: unknown fees are distinct from zero
+  fees.
 - ``account_cash_flows`` — deposits/withdrawals and other cash movements,
-  persisted separately so trading-profit attribution can exclude capital
-  movements by construction.
+  unique per (env, account_id, broker cashflow id), persisted separately so
+  trading-profit attribution can exclude capital movements by construction.
 
 Rows are scoped by (env, account_id) using the same opaque account identity
 as every other repository (C04), mirroring
@@ -181,18 +182,23 @@ class FillsRepository:
             logger.error("Error getting latest fill timestamp", exc_info=True)
             return None
 
-    def update_fill_fees(self, fee_by_fill_id):
-        """Set resolved order-level fees on fill rows; return updated count."""
+    def update_fill_fees(self, fee_by_fill_id, env=None, account_id=None):
+        """Set resolved order-level fees on fill rows; return updated count.
+
+        Deal ids repeat across accounts, so callers that know the identity scope
+        the update; omitted identity keeps the unscoped legacy behavior.
+        """
         if not fee_by_fill_id:
             return 0
+        where, identity_params = _identity_where(env, account_id)
         updated = 0
         try:
             with pooled_connection(self.db_path) as conn:
                 cursor = conn.cursor()
                 for fill_id, fee in fee_by_fill_id.items():
                     cursor.execute(
-                        "UPDATE option_fills SET fees = ? WHERE fill_id = ? AND fees IS NULL",
-                        (float(fee), str(fill_id)),
+                        "UPDATE option_fills SET fees = ? WHERE fill_id = ? AND fees IS NULL" + where,
+                        (float(fee), str(fill_id), *identity_params),
                     )
                     updated += cursor.rowcount
                 conn.commit()

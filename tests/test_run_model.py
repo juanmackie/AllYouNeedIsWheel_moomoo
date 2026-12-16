@@ -107,6 +107,24 @@ class TestSnapshotCashFields(unittest.TestCase):
         self.assertEqual(payload["cash_reserved_for_csp"], 0.0)
 
 
+class TestResolvedIdentityIsRemembered(unittest.TestCase):
+    def test_resolved_account_is_persisted_for_unconfigured_reads(self):
+        db = MagicMock()
+        runner = WheelRunner(db, MagicMock(), {"portfolio_env": "SIMULATE", "account_id": ""})
+
+        opaque = runner._remember_portfolio_identity("SIMULATE", "P1")
+
+        self.assertEqual(opaque, opaque_account_id("P1"))
+        db.set_portfolio_identity.assert_called_once_with("SIMULATE", opaque)
+
+    def test_unavailable_identity_storage_does_not_fail_the_run(self):
+        db = MagicMock()
+        db.set_portfolio_identity.side_effect = RuntimeError("database is locked")
+        runner = WheelRunner(db, MagicMock(), {"portfolio_env": "SIMULATE", "account_id": ""})
+
+        self.assertEqual(runner._remember_portfolio_identity("SIMULATE", "P1"), opaque_account_id("P1"))
+
+
 class TestBackgroundRefreshAttemptIdentity(unittest.TestCase):
     def test_worker_continues_the_synchronously_queued_attempt_once(self):
         db = MagicMock()
