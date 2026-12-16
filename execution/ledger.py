@@ -400,6 +400,13 @@ class ExecutionLedger:
         values = tuple(getattr(reserved, column) for column in _ORDER_COLUMNS)
         placeholders = ", ".join("?" for _ in values)
         with self._write() as conn:
+            if not dry_run:
+                existing = conn.execute(
+                    "SELECT dry_run FROM execution_orders WHERE intent_key = ?", (intent_key,)
+                ).fetchone()
+                if existing is not None and existing["dry_run"]:
+                    # A dry-run simulation must never consume live idempotency.
+                    conn.execute("DELETE FROM execution_orders WHERE intent_key = ?", (intent_key,))
             cursor = conn.execute(
                 f"INSERT OR IGNORE INTO execution_orders ({', '.join(_ORDER_COLUMNS)}) VALUES ({placeholders})",
                 values,

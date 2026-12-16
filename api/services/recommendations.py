@@ -231,6 +231,7 @@ class RecommendationEngine:
             else:
                 self._preset = preset
                 self._preset_profile = preset.to_screener_profile()
+                self._pending_preset = None
         return preset.to_dict()
 
     def _get_connection(self):
@@ -1077,7 +1078,7 @@ class RecommendationEngine:
                         continue
                     result["held_position"] = is_held
                     result["existing_position"] = puts_by_underlying.get(underlying, 0)
-                    result["security_type"] = security_types.get(str(ticker).upper().split(".")[-1], "stock")
+                    result["security_type"] = security_types.get(canonical_underlying(ticker), "stock")
                     result_fetched_at = str(
                         result.get("quote_fetched_at_utc")
                         or (result.get("wheel_decision") or {}).get("quote_fetched_at_utc", "")

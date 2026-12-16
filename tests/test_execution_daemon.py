@@ -777,6 +777,22 @@ def test_once_live_submit_keeps_simulate_and_without_pin(tmp_path, capsys, once_
     assert json.loads(captured.out)["submitted"] == 1
 
 
+def test_once_dry_run_then_live_submit_for_same_contract_is_not_blocked(tmp_path, capsys, once_environment):
+    code, captured = run_once(tmp_path, capsys)
+    assert code == 0, captured.err
+    assert json.loads(captured.out)["submitted"] == 1
+
+    code, captured = run_once(tmp_path, capsys, "--live-submit")
+    assert code == 0, captured.err
+    report = json.loads(captured.out)
+    assert report["submitted"] == 1, report
+    assert report["outcomes"][0]["status"] == "submitted"
+    assert FakeExecutionBroker.instances[1].kwargs["dry_run"] is False
+
+    rows = ExecutionLedger(tmp_path / "once.db").list_recent_orders(ENV, ACCOUNT, limit=10)
+    assert len(rows) == 1 and rows[0].dry_run is False and rows[0].state == "WORKING"
+
+
 def test_once_outside_rth_skips_without_submitting(tmp_path, capsys, monkeypatch, once_environment):
     monkeypatch.setattr(run_execution, "_now_et", lambda: datetime(2026, 10, 24, 11, 0, tzinfo=MARKET_TIMEZONE))
     code, captured = run_once(tmp_path, capsys)

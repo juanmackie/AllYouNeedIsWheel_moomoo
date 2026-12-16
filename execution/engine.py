@@ -459,7 +459,7 @@ class ExecutionEngine:
                 self._note_error(f"cancel ledger order failed: {exc}")
 
     def _new_cycle(self, run: dict, open_orders: list, now_et: datetime, now_utc: datetime) -> _Cycle:
-        active = self.ledger.list_active_orders(self.env, self.account_id)
+        active = self.ledger.list_active_orders(self.env, self.account_id, include_dry_run=False)
         working = {str(getattr(order, "contract_code", "") or "") for order in open_orders}
         working |= {record.contract_code for record in active}
         working.discard("")

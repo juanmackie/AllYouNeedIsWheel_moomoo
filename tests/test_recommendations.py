@@ -1094,6 +1094,30 @@ class TestRecommendationEngine(unittest.TestCase):
         self.assertEqual(second["preset"]["key"], "aggressive")
         self.assertEqual(engine._preset.key, "aggressive")
 
+    def test_idle_preset_switch_clears_stale_deferred_preset(self):
+        """An idle switch after a mid-scan deferral must not be overridden by the older pending one."""
+        engine = self._import_engine()
+        engine.set_active_preset("balanced")
+
+        def switch_mid_scan(*_args, **_kwargs):
+            engine.set_active_preset("conservative")
+            return [], {"AAPL": {"last_price": 150.0}}
+
+        self.mock_watchlist_manager.get_scan_universe.return_value = self._scan_universe(["AAPL"])
+        with (
+            patch.object(engine, "_precheck_watchlist_cash_fit", side_effect=switch_mid_scan),
+            patch("api.services.recommendations.is_market_open", return_value=False),
+        ):
+            first = engine.get_top_recommendations(limit=5)
+
+        self.assertEqual(first["preset"]["key"], "balanced")
+        engine.set_active_preset("aggressive")
+        self.assertIsNone(engine._pending_preset)
+
+        second = engine.get_top_recommendations(limit=5)
+        self.assertEqual(second["preset"]["key"], "aggressive")
+        self.assertEqual(engine._preset.key, "aggressive")
+
 
 class TestRecommendationEngineStripPrefix(unittest.TestCase):
     """Test ticker prefix stripping delegates to utils."""

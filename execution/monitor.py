@@ -376,7 +376,7 @@ def make_monitor_handler(
                 return False
             if require_auth and auth_token:
                 supplied = _extract_secret(self.headers.get("Authorization") or "")
-                if not supplied or not hmac.compare_digest(supplied, auth_token):
+                if not supplied or not hmac.compare_digest(supplied.encode("utf-8"), auth_token.encode("utf-8")):
                     self._send_json(
                         401,
                         {"error": "authentication required", "error_code": "auth_required"},

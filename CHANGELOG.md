@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Review-sweep correctness and safety fixes
+
+Fixed:
+- Outcome `slippage_dollars` now reports per-contract totals (no second ×100 multiplier); earnings refreshes merge partial dates instead of erasing the other date and report failed saves as failures; held short-put underlyings remain in watchlist discovery for defend rolls; a preset switch during a scan defers to the next scan without overriding a later idle switch.
+- Covered calls with a missing or non-positive cost basis are blocked (`basis_unavailable`) and cannot be copied; missing broker marks stay `None` (unknown/unreconciled, never `$0`); zero average cost is not a known campaign basis; dotted class shares (`BRK.B`/`BRK-B`) work through fills, snapshots, campaigns, security-type lookups, and execution option codes; `quote_is_stale` treats future broker timestamps as stale.
+- Persisted resolved portfolio identity aligns reads with writes when `account_id` is unset; fill and cash-flow uniqueness is scoped per account (schema v14 migration) with identity-scoped fee updates; `--kill`/`--unkill` supports explicit `--all-envs` while preserving the resolved-scope default; dry-run execution rows are tagged, excluded from reconciliation and daily caps, and do not block live intents; `--once` takes the single-instance lock and exits non-zero on error/killed/halted; the monitor opens the ledger read-only and redacts intent-key account segments; the probe never cancels unrelated orders; auth header compares are byte-safe in the API and monitor.
+- Tools `replay_wheel` accepts production broker/persisted-broker labels; `verify_returns` uses live marks even without a stored snapshot; the SQLite pool busy timeout is 10s; the e2e fixture clears ambient config overrides and fails closed outside its temp DB; frontend lane tests and API error sanitization are updated.
+
 ## Unreleased — Smaller desk, faster scan, explicit exit discipline
 
 Added: a research **Strategy lab** between the wheel shortlist and Account. Three

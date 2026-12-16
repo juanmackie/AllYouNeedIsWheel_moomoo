@@ -208,6 +208,17 @@ def test_monitor_http_auth_and_health_status(tmp_path):
         except urllib.error.HTTPError as exc:
             assert exc.code == 401
 
+        # Non-ASCII credentials are rejected with 401, never a dropped connection.
+        req_nonascii = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/status",
+            headers={"Host": "truenas.local", "Authorization": "Bearer café"},
+        )
+        try:
+            urllib.request.urlopen(req_nonascii)
+            raise AssertionError("expected 401")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 401
+
         # /api/status rejects untrusted Host header with 403
         req_bad_host = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/status",
