@@ -59,7 +59,10 @@ keeps its existing warning rather than delaying the run.
   and it deletes the source strategies' intraday order flow, dip-rebound entries,
   news catalysts, and monthly-close timing because the desk has no Moomoo
   evidence for them. Same-day expiries drop out of the condor and momentum
-  lanes once the US session has closed.
+  lanes once the US session has closed. Each card also shows display-only
+  option-chain context from the same Moomoo quotes (ATM IV, 25-delta skew,
+  put/call open-interest ratio; selected-contract IV on momentum and lotto);
+  missing evidence stays unknown and none of it changes lane ordering.
 - The scan universe is the **complete canonical union** of the named Moomoo
   watchlist group + app-managed SQLite symbols (+ legacy config list),
   canonicalized and source-labelled. If the union cannot fit the OpenD quota

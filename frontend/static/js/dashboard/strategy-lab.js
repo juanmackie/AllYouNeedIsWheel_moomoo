@@ -59,6 +59,18 @@ function fixed(value, digits) {
     return n.toFixed(digits);
 }
 
+function ivPct(value, digits = 1) {
+    const n = num(value);
+    if (!Number.isFinite(n)) return '—';
+    return `${(n * 100).toFixed(digits)}%`;
+}
+
+function skewPts(value) {
+    const n = num(value);
+    if (!Number.isFinite(n)) return '—';
+    return `${n >= 0 ? '+' : ''}${n.toFixed(1)} pts`;
+}
+
 function quoteTime(value) {
     if (!value) return '';
     const parsed = new Date(value);
@@ -114,6 +126,7 @@ function legText(leg) {
 
 function condorCard(signal) {
     const card = el('article', 'strategy-lab__card');
+    const context = signal.chain_context || {};
     card.append(cardHeader(signal, signal.security_type === 'index' ? 'Index' : 'ETF'));
     card.append(
         el(
@@ -132,6 +145,9 @@ function condorCard(signal) {
             ['Wing width', String(signal.width ?? '—')],
             ['Breakevens', `${signal.breakeven_low ?? '—'} / ${signal.breakeven_high ?? '—'}`],
             ['Settlement', signal.settlement === 'cash' ? 'Cash-settled' : 'Physically settled (assignment risk)'],
+            ['ATM IV', ivPct(context.atm_iv)],
+            ['25-delta skew (put minus call)', skewPts(context.skew_pts)],
+            ['Put/call open interest', fixed(context.put_call_oi_ratio, 2)],
         ]),
     );
     card.append(sourceLine(signal));
@@ -160,6 +176,7 @@ function momentumCard(signal) {
         detailsBlock([
             ['Delta', fixed(signal.delta, 3)],
             ['Gamma per premium dollar', fixed(signal.gamma_per_dollar, 4)],
+            ['Implied volatility', ivPct(signal.implied_volatility)],
             ['Breakeven', `${signal.breakeven} (${pct(signal.move_to_breakeven_pct)} away)`],
             ['Open interest / volume', `${signal.open_interest ?? '—'} / ${signal.volume ?? '—'}`],
         ]),
@@ -188,6 +205,7 @@ function lottoCard(signal) {
     card.append(
         detailsBlock([
             ['Delta', fixed(signal.delta, 3)],
+            ['Implied volatility', ivPct(signal.implied_volatility)],
             ['Breakeven', `${signal.breakeven} (${pct(signal.move_to_breakeven_pct)} away)`],
             ['52-week range position', pct(num(signal.range_position) * 100, 1)],
             ['Open interest / volume', `${signal.open_interest ?? '—'} / ${signal.volume ?? '—'}`],

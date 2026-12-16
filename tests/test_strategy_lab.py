@@ -35,8 +35,8 @@ FIXED_NOW = datetime(2026, 6, 1, 10, 0, tzinfo=ET)  # Monday
 QUOTE_TS = "2026-06-01T14:00:05+00:00"
 
 
-def _row(right, strike, bid, ask, delta, gamma=0.0, oi=500, volume=50):
-    return {
+def _row(right, strike, bid, ask, delta, gamma=0.0, oi=500, volume=50, iv=None):
+    row = {
         "right": right,
         "strike": strike,
         "bid": bid,
@@ -47,6 +47,9 @@ def _row(right, strike, bid, ask, delta, gamma=0.0, oi=500, volume=50):
         "volume": volume,
         "quote_fetched_at_utc": QUOTE_TS,
     }
+    if iv is not None:
+        row["implied_volatility"] = iv
+    return row
 
 
 def _spx_example_rows():
@@ -85,6 +88,49 @@ class TestCondorLane(unittest.TestCase):
         self.assertEqual(signal["max_loss_per_contract"], 1181.25)
         self.assertEqual(signal["risk_reward"], 3.7059)
         self.assertEqual(signal["settlement"], "cash")
+
+    def test_chain_context_uses_quoted_oi_delta_and_iv(self):
+        rows = _spx_example_rows()
+        ivs = {
+            ("PUT", 7590.0): 28.0,
+            ("CALL", 7640.0): 22.0,
+            ("PUT", 7570.0): 36.0,
+            ("CALL", 7660.0): 28.0,
+        }
+        for row in rows:
+            if (row["right"], row["strike"]) in ivs:
+                row["implied_volatility"] = ivs[(row["right"], row["strike"])]
+
+        signal = evaluate_condor(
+            ticker="SPX",
+            security_type="index",
+            spot=7610.0,
+            dte=1,
+            expiration="2026-06-02",
+            rows=rows,
+        )
+
+        self.assertEqual(
+            signal["chain_context"],
+            {"put_call_oi_ratio": 1.0, "skew_pts": 8.0, "atm_iv": 0.25},
+        )
+
+    def test_chain_context_keeps_missing_evidence_unknown(self):
+        rows = _spx_example_rows()
+        rows[0]["open_interest"] = None
+        context = evaluate_condor(
+            ticker="SPX",
+            security_type="index",
+            spot=7610.0,
+            dte=1,
+            expiration="2026-06-02",
+            rows=rows,
+        )["chain_context"]
+
+        self.assertEqual(
+            context,
+            {"put_call_oi_ratio": None, "skew_pts": None, "atm_iv": None},
+        )
 
     def test_short_strikes_stay_near_target_delta(self):
         rows = _spx_example_rows() + [
@@ -200,6 +246,17 @@ class TestMomentumLane(unittest.TestCase):
         self.assertEqual(signal["status"], "signal")
         self.assertIsNone(signal["open_interest"])
         self.assertIsNone(signal["volume"])
+        self.assertIsNone(signal["implied_volatility"])
+
+    def test_selected_contract_iv_is_normalized_or_unknown(self):
+        rows = [
+            _row("CALL", 755, 4.0, 4.3, 0.34, gamma=0.12, iv=45.0),
+            _row("CALL", 752, 6.0, 6.2, 0.48, gamma=0.09, iv=50.0),
+        ]
+        signal = evaluate_momentum(
+            ticker="SPY", spot=752.0, prev_close=744.0, dte=0, expiration="2026-06-01", rows=rows
+        )
+        self.assertAlmostEqual(signal["implied_volatility"], 0.45)
 
     def test_missing_gamma_is_not_invented(self):
         rows = [_row("CALL", 755, 4.0, 4.3, 0.34, gamma=0.0)]
@@ -278,6 +335,24 @@ class TestLottoLane(unittest.TestCase):
         self.assertEqual(signal["cost_per_contract"], 14.0)
         self.assertAlmostEqual(signal["drawdown_pct"], 26.89)
         self.assertGreater(signal["move_to_breakeven_pct"], 0)
+        self.assertIsNone(signal["implied_volatility"])
+
+    def test_lotto_reports_selected_contract_iv(self):
+        rows = [
+            _row("CALL", 180, 0.80, 0.90, 0.08, iv=0.60),
+            _row("CALL", 200, 0.10, 0.14, 0.02, iv=0.55),
+        ]
+        signal = evaluate_lotto(
+            ticker="NVDA",
+            spot=155.0,
+            high_52w=212.0,
+            low_52w=90.0,
+            dte=5,
+            expiration="2026-06-06",
+            rows=rows,
+        )
+        self.assertEqual(signal["status"], "signal")
+        self.assertAlmostEqual(signal["implied_volatility"], 0.55)
 
     def test_near_52_week_low_counts_as_stretched(self):
         metrics = stretch_metrics(101.0, 200.0, 100.0)
@@ -499,6 +574,12 @@ class TestStrategyLabService(unittest.TestCase):
         self.assertEqual([signal["ticker"] for signal in lanes[LOTTO]["signals"]], ["NVDA"])
         self.assertEqual(lanes[MOMENTUM]["signals"][0]["strike"], 755.0)
         self.assertEqual(lanes[LOTTO]["signals"][0]["strike"], 200.0)
+        # Broker quote IV reaches every lane; condor adds display-only chain context.
+        self.assertAlmostEqual(lanes[CONDOR]["signals"][0]["chain_context"]["atm_iv"], 0.3)
+        self.assertAlmostEqual(lanes[CONDOR]["signals"][0]["chain_context"]["skew_pts"], 0.0)
+        self.assertEqual(lanes[CONDOR]["signals"][0]["chain_context"]["put_call_oi_ratio"], 1.0)
+        self.assertAlmostEqual(lanes[MOMENTUM]["signals"][0]["implied_volatility"], 0.3)
+        self.assertAlmostEqual(lanes[LOTTO]["signals"][0]["implied_volatility"], 0.3)
         # The condor lane names the stock exclusions instead of scanning them.
         reasons = {item["ticker"]: item["reason_code"] for item in lanes[CONDOR]["skipped"]}
         self.assertEqual(reasons["NVDA"], "not_index")

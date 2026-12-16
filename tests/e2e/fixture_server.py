@@ -560,6 +560,7 @@ class StubStrategyLabService:
                             "risk_reward": 3.7059,
                             "breakeven_low": 7566.81,
                             "breakeven_high": 7663.19,
+                            "chain_context": {"put_call_oi_ratio": 1.15, "skew_pts": 4.6, "atm_iv": 0.284},
                             "quote_fetched_at_utc": "2026-09-05T16:00:05+00:00",
                         }
                     ],
@@ -596,6 +597,7 @@ class StubStrategyLabService:
                             "delta": 0.34,
                             "gamma": 0.12,
                             "gamma_per_dollar": 0.000279,
+                            "implied_volatility": 0.31,
                             "breakeven": 759.3,
                             "move_to_breakeven_pct": 0.97,
                             "open_interest": 500,
@@ -631,6 +633,7 @@ class StubStrategyLabService:
                             "ask": 0.14,
                             "cost_per_contract": 14.0,
                             "delta": 0.02,
+                            "implied_volatility": 0.55,
                             "breakeven": 200.14,
                             "move_to_breakeven_pct": 29.12,
                             "open_interest": 500,

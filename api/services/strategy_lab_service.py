@@ -473,6 +473,7 @@ class StrategyLabService:
                     "ask": safe_float(quote.get("ask"), None),
                     "delta": safe_float(quote.get("delta"), None),
                     "gamma": safe_float(quote.get("gamma"), None),
+                    "implied_volatility": safe_float(quote.get("implied_volatility"), None),
                     "open_interest": safe_float(quote.get("open_interest"), None),
                     "volume": safe_float(quote.get("volume"), None),
                     "quote_fetched_at_utc": str(quote.get("quote_fetched_at_utc") or ""),

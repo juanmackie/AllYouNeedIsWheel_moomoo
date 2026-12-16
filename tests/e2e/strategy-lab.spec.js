@@ -37,6 +37,8 @@ test('strategy lab renders the three lanes on demand and stays research-only', a
     await expect(section).toContainText('Index/ETF iron condor');
     await expect(section).toContainText('SPX');
     await expect(section).toContainText('$318.75 credit');
+    await expect(section).toContainText('28.4%');
+    await expect(section).toContainText('+4.6 pts');
     await expect(section).toContainText('Momentum gamma');
     await expect(section).toContainText('SPY');
     await expect(section).toContainText('Far-OTM lotto');

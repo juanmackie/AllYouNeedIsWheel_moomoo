@@ -27,12 +27,18 @@ External data may diagnose but may never create a pick, so those setups are
 deleted rather than simulated. Nothing here is a copyable wheel ticket; the
 caller labels every signal research-only.
 
+Display-only chain context (put/call open-interest ratio, 25-delta skew, and
+near-spot implied volatility) is computed from the same Moomoo expiry quotes.
+It never gates or reorders a signal; missing fields stay None.
+
 Pure functions only: no broker, database, Flask, or clock access.
 """
 
 from __future__ import annotations
 
 from datetime import date
+
+from core.utils import normalize_iv
 
 CONDOR = "condor"
 MOMENTUM = "momentum_gamma"
@@ -63,6 +69,7 @@ LOTTO_MAX_RANGE_POSITION = 0.15
 # wing width is not a signal. The fraction is a floor, not a quality tier.
 CONDOR_MIN_CREDIT_PER_CONTRACT = 10.0
 CONDOR_MIN_CREDIT_OF_WIDTH = 0.05
+SKEW_DELTA_TARGET = 0.25
 
 
 def _number(value, *, minimum=None):
@@ -130,6 +137,67 @@ def _count(value):
     """Broker count as an int, or None when the field is missing (never zero)."""
     parsed = _number(value, minimum=0.0)
     return int(parsed) if parsed is not None else None
+
+
+def _iv(row):
+    """Normalized decimal implied volatility, or None when missing/non-positive."""
+    raw = _number((row or {}).get("implied_volatility"), minimum=0.0)
+    if raw is None or raw <= 0:
+        return None
+    iv = normalize_iv(raw)
+    return iv if iv and iv > 0 else None
+
+
+def _oi_total(rows):
+    """Sum open interest only when every row measured it; never treat unknown as zero."""
+    if not rows:
+        return None
+    counts = [_count(row.get("open_interest")) for row in rows]
+    if any(count is None for count in counts):
+        return None
+    return sum(counts)
+
+
+def _nearest_iv(rows, spot):
+    usable = [(abs(row["strike"] - spot), _iv(row)) for row in rows if _iv(row) is not None]
+    if not usable:
+        return None
+    return min(usable, key=lambda item: item[0])[1]
+
+
+def _nearest_delta_iv_row(rows):
+    eligible = [row for row in rows if _delta(row) > 0 and _iv(row) is not None]
+    if not eligible:
+        return None
+    return min(eligible, key=lambda row: (abs(_delta(row) - SKEW_DELTA_TARGET), row["strike"]))
+
+
+def chain_context(rows, spot):
+    """Display-only option-chain context from one expiry's quoted rows.
+
+    Missing evidence stays None: the OI ratio needs measured totals on both
+    sides, near-spot IV needs one usable IV on each side, and skew needs a
+    usable put and call row near |delta| 0.25.
+    """
+    context = {"put_call_oi_ratio": None, "skew_pts": None, "atm_iv": None}
+    spot = _number(spot, minimum=0.0)
+    if spot is None or spot <= 0:
+        return context
+    puts = [row for row in _rows(rows, "PUT", spot) if row["strike"] < spot]
+    calls = [row for row in _rows(rows, "CALL", spot) if row["strike"] > spot]
+    put_oi = _oi_total(puts)
+    call_oi = _oi_total(calls)
+    if put_oi is not None and call_oi is not None and call_oi > 0:
+        context["put_call_oi_ratio"] = round(put_oi / call_oi, 2)
+    put_near = _nearest_iv(puts, spot)
+    call_near = _nearest_iv(calls, spot)
+    if put_near is not None and call_near is not None:
+        context["atm_iv"] = round((put_near + call_near) / 2.0, 4)
+    put_25d = _nearest_delta_iv_row(puts)
+    call_25d = _nearest_delta_iv_row(calls)
+    if put_25d is not None and call_25d is not None:
+        context["skew_pts"] = round((_iv(put_25d) - _iv(call_25d)) * 100.0, 2)
+    return context
 
 
 def _closest_delta(rows, target, band):
@@ -281,6 +349,7 @@ def evaluate_condor(*, ticker, security_type, spot, dte, expiration, rows):
         risk_reward=round(max_loss / credit, 4),
         breakeven_low=round(short_put["strike"] - credit, 4),
         breakeven_high=round(short_call["strike"] + credit, 4),
+        chain_context=chain_context(rows, spot),
     )
 
 
@@ -340,6 +409,7 @@ def evaluate_momentum(*, ticker, spot, prev_close, dte, expiration, rows):
         delta=round(_delta(row), 4),
         gamma=round(gamma, 6),
         gamma_per_dollar=round(gamma / cost, 6),
+        implied_volatility=_iv(row),
         breakeven=breakeven,
         move_to_breakeven_pct=round(abs(breakeven - spot) / spot * 100.0, 2),
         open_interest=_count(row.get("open_interest")),
@@ -394,6 +464,7 @@ def evaluate_lotto(*, ticker, spot, high_52w, low_52w, dte, expiration, rows):
         ask=round(ask, 4),
         cost_per_contract=round(ask * 100, 2),
         delta=round(_delta(row), 4),
+        implied_volatility=_iv(row),
         breakeven=breakeven,
         move_to_breakeven_pct=round((breakeven - spot) / spot * 100.0, 2),
         open_interest=_count(row.get("open_interest")),

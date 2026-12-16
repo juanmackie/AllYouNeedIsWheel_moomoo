@@ -39,6 +39,7 @@ function condorSignal() {
         risk_reward: 3.7059,
         breakeven_low: 7566.81,
         breakeven_high: 7663.19,
+        chain_context: { put_call_oi_ratio: 1.15, skew_pts: 4.6, atm_iv: 0.284 },
         quote_fetched_at_utc: '2026-12-01T15:00:05+00:00',
     };
 }
@@ -77,6 +78,7 @@ function payload(overrides = {}) {
                         cost_per_contract: 430,
                         delta: 0.34,
                         gamma_per_dollar: 0.000279,
+                        implied_volatility: 0.31,
                         breakeven: 759.3,
                         move_to_breakeven_pct: 0.43,
                         day_change_pct: 1.35,
@@ -165,7 +167,11 @@ describe('strategy lab panel', () => {
         expect(lanes[0].textContent).toContain('$318.75 credit');
         expect(lanes[0].textContent).toContain('$1,181.25 max loss');
         expect(lanes[0].textContent).toContain('SELL 7570P @ 1.6');
+        expect(lanes[0].textContent).toContain('28.4%');
+        expect(lanes[0].textContent).toContain('+4.6 pts');
+        expect(lanes[0].textContent).toContain('1.15');
         expect(lanes[1].textContent).toContain('SPY');
+        expect(lanes[1].textContent).toContain('31.0%');
         expect(lanes[1].textContent).toContain('CALL 755');
         expect(lanes[1].textContent).toContain('+2 more');
         expect(lanes[2].textContent).toContain('NVDA');
@@ -232,6 +238,21 @@ describe('strategy lab panel', () => {
 
         expect(document.getElementById('strategy-lab-state').textContent).toContain('Showing the previous scan results');
         expect(document.querySelectorAll('#strategy-lab-lanes .strategy-lab__lane')).toHaveLength(3);
+    });
+
+    it('renders missing chain context and IV as unavailable, never zero', () => {
+        const missing = payload();
+        missing.strategies[0].signals[0].chain_context = undefined;
+        missing.strategies[1].signals[0].implied_volatility = null;
+        renderStrategyLab(missing);
+        const condor = document.querySelectorAll('#strategy-lab-lanes .strategy-lab__lane')[0];
+        const momentum = document.querySelectorAll('#strategy-lab-lanes .strategy-lab__lane')[1];
+        const lotto = document.querySelectorAll('#strategy-lab-lanes .strategy-lab__lane')[2];
+        expect(condor.textContent).toContain('ATM IV—');
+        expect(condor.textContent).toContain('25-delta skew (put minus call)—');
+        expect(condor.textContent).toContain('Put/call open interest—');
+        expect(momentum.textContent).toContain('Implied volatility—');
+        expect(lotto.textContent).toContain('Implied volatility—');
     });
 
     it('renders unknown open interest as unavailable, never zero', () => {
