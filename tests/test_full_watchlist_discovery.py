@@ -228,6 +228,46 @@ def test_fitting_candidates_precede_review_only_but_keep_rank_key(scan):
     assert all(pick["chain_source"] == "broker" and pick["price_source"] == "broker" for pick in picks)
 
 
+def test_short_put_holding_is_discovered_and_can_be_defended(scan):
+    """A held short put is keyed by contract code, not its underlying, so the
+    held symbol must still be discovered (even as a leveraged ETF) or no defend
+    roll can ever be found."""
+    engine, conn, db, portfolio, tickers = scan
+    tickers.append("SOXL")
+    portfolio["cash_available_for_csp"] = 50000
+    held_day = market_now().date() + timedelta(days=7)
+    held_expiry = held_day.strftime("%Y%m%d")
+    # Broker contract codes carry a two-digit-year expiry (YYMMDD).
+    held_code = f"SOXL{held_day.strftime('%y%m%d')}P01350000"
+    portfolio["positions"] = {
+        held_code: {
+            "security_type": "OPT",
+            "position": -1,
+            "option_type": "PUT",
+            "symbol": f"US.{held_code}",
+            "expiration": held_expiry,
+            "strike": 135.0,
+        }
+    }
+    portfolio["short_puts"] = {held_code: 1}
+    engine.config["leveraged_etf_tickers"] = ["SOXL"]
+
+    with patch("api.services.recommendations.is_market_open", return_value=False):
+        result = engine.get_top_recommendations()
+
+    status = {row["symbol"]: row["status"] for row in result["active_watchlist"]["tickers"]}
+    assert status["SOXL"] == "scanned"
+    rolls = [roll for roll in result["roll_candidates"] if roll["ticker"] == "SOXL"]
+    assert rolls
+    # The gate still keeps new entries research-only; a held position may roll
+    # into the gated contract, so the roll keeps its gate code.
+    assert rolls[0]["risk_gate"] == "leveraged_etf"
+    # The short put is keyed by contract code: it must still count for the
+    # underlying and mark the candidate as held.
+    assert rolls[0]["existing_position"] == 1
+    assert rolls[0]["held_position"] is True
+
+
 def test_unaffordable_and_leveraged_symbols_skip_discovery_but_stay_covered(scan):
     engine, conn, db, portfolio, tickers = scan
     portfolio["cash_available_for_csp"] = 5000

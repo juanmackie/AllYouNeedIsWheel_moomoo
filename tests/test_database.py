@@ -498,6 +498,22 @@ class TestDatabaseEdgeCases(unittest.TestCase):
         result = self.db.get_earnings_date("AAPL")
         self.assertEqual(result["earnings_date"], "2024-05-02")
 
+    def test_earnings_upsert_merges_dates_absent_from_the_refresh(self):
+        """A partial refresh keeps the stored date it did not carry."""
+        self.db.save_earnings_date("AAPL", "2026-05-02", ex_dividend_date="2026-06-01")
+
+        # Ex-dividend-only refresh: the known earnings date must survive.
+        self.db.save_earnings_date("AAPL", None, ex_dividend_date="2026-06-10")
+        result = self.db.get_earnings_date("AAPL")
+        self.assertEqual(result["earnings_date"], "2026-05-02")
+        self.assertEqual(result["ex_dividend_date"], "2026-06-10")
+
+        # Earnings-only refresh: the stored ex-dividend date must survive.
+        self.db.save_earnings_date("AAPL", "2026-08-02")
+        result = self.db.get_earnings_date("AAPL")
+        self.assertEqual(result["earnings_date"], "2026-08-02")
+        self.assertEqual(result["ex_dividend_date"], "2026-06-10")
+
     def test_iv_history_days_filter(self):
         """Test that get_iv_history respects the days parameter"""
         old_conn = sqlite3.connect(self.db_path)

@@ -132,6 +132,50 @@ class TestIVEarningsService(unittest.TestCase):
         self.assertFalse(result["success"])
         mock_get_ticker.assert_called_once_with("AAPL")
 
+    def test_update_earnings_data_does_not_report_success_when_save_fails(self):
+        self.service.db.save_earnings_date.return_value = False
+        result = {
+            "success": True,
+            "earnings_date": "2026-05-02",
+            "ex_dividend_date": None,
+            "earnings_source": "yfinance",
+        }
+        with patch.object(self.service, "fetch_earnings_date", return_value=result):
+            updated = self.service.update_earnings_data("AAPL")
+
+        self.assertFalse(updated)
+        self.assertNotIn("AAPL", self.service._earnings_cache)
+
+    def test_update_earnings_data_caches_the_merged_row_for_a_partial_refresh(self):
+        # A valid pre-refresh entry must not hide the merged row: the old date
+        # here differs from the stored one, and the ex-dividend is new.
+        self.service._earnings_cache["AAPL"] = {
+            "earnings_date": "2026-01-15",
+            "ex_dividend_date": None,
+            "fetch_status": "success",
+            "timestamp": account_now(),
+        }
+        self.service.db.get_earnings_date.return_value = {
+            "earnings_date": "2026-05-02",
+            "ex_dividend_date": "2026-06-10",
+            "fetch_status": "success",
+        }
+        result = {
+            "success": True,
+            "earnings_date": None,
+            "ex_dividend_date": "2026-06-10",
+            "earnings_source": "yfinance",
+        }
+        with patch.object(self.service, "fetch_earnings_date", return_value=result):
+            updated = self.service.update_earnings_data("AAPL")
+
+        self.assertTrue(updated)
+        self.service.db.get_earnings_date.assert_called_once_with("AAPL")
+        cached = self.service._earnings_cache["AAPL"]
+        self.assertEqual(cached["earnings_date"], "2026-05-02")
+        self.assertEqual(cached["ex_dividend_date"], "2026-06-10")
+        self.assertEqual(cached["fetch_status"], "success")
+
     def test_batch_update_earnings_normalizes_and_dedupes_inputs(self):
         with patch.object(self.service, "update_earnings_data", return_value=True) as mock_update:
             result = self.service.batch_update_earnings(
@@ -148,7 +192,8 @@ class TestIVEarningsService(unittest.TestCase):
         self.assertEqual(result["successful"], 2)
         self.assertEqual(result["failed"], 0)
         self.assertEqual(mock_update.call_count, 2)
-        self.assertEqual([call.args[0] for call in mock_update.call_args_list], ["AAPL", "MSFT"])
+        # Thread completion order is nondeterministic; only the set matters.
+        self.assertEqual(sorted(call.args[0] for call in mock_update.call_args_list), ["AAPL", "MSFT"])
 
     def test_get_earnings_info_normalizes_option_contract_symbol(self):
         self.service.db.get_earnings_date.return_value = {

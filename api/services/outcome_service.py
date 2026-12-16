@@ -66,7 +66,6 @@ from core.outcome_attribution import (
     parse_timestamp,
     realized_exposure,
     realized_split_totals,
-    slippage_dollars,
 )
 from core.utils import account_now, market_now, market_wall_clock, safe_float
 
@@ -871,8 +870,7 @@ def _build_record(
 
     lots, open_contracts, closed_qty = _fifo_lots(entry_fills, close_fills)
 
-    # All option-leg money derives from the single per-share → per-contract
-    # conversion in ``_fill_credit_per_contract``; never mix units again.
+    # Option-leg money converts per-share → per-contract once, in ``_fill_credit_per_contract``.
     filled_credit_per_contract = None
     collected_premium_dollars = 0.0
     if contracts_sold > 0:
@@ -888,9 +886,10 @@ def _build_record(
     slippage_per_contract = None
     slippage_dollars_total = None
     if filled_credit_per_contract is not None and quoted is not None:
-        # Both operands are dollars-per-contract, so slippage_dollars is exact.
+        # Both operands are already dollars-per-contract, so scale by contracts
+        # only; ``slippage_dollars`` applies its multiplier to per-share prices.
         slippage_per_contract = filled_credit_per_contract - quoted
-        slippage_dollars_total = slippage_dollars(filled_credit_per_contract, quoted, contracts_sold, "SELL")
+        slippage_dollars_total = slippage_per_contract * contracts_sold
 
     fees_known = bool(fills) and all(f.get("fees") is not None for f in fills)
     fees_total = sum(float(f.get("fees", 0) or 0) for f in fills) if fees_known else None

@@ -573,7 +573,7 @@ class IVEarningsService:
             result = self.fetch_earnings_date(normalized_ticker)
 
             if result["success"]:
-                self.db.save_earnings_date(
+                saved = self.db.save_earnings_date(
                     normalized_ticker,
                     result["earnings_date"],
                     fetch_status="success",
@@ -584,33 +584,22 @@ class IVEarningsService:
                     earnings_source=result.get("earnings_source"),
                     ex_dividend_date=result.get("ex_dividend_date"),
                 )
+                if not saved:
+                    logger.warning("Earnings row for %s was not saved; not caching a refresh", normalized_ticker)
+                    return False
 
-                # Update cache, including last_updated so freshness is honest
-                # on later cache hits (regression: cache entries previously
-                # omitted last_updated, making data_stale always False).
-                now = account_now()
-                self._earnings_cache[normalized_ticker] = {
-                    "normalized_ticker": normalized_ticker,
-                    "earnings_date": result["earnings_date"],
-                    "ex_dividend_date": result.get("ex_dividend_date"),
-                    "time_of_day": result.get("time_of_day"),
-                    "fiscal_date_ending": result.get("fiscal_date_ending"),
-                    "estimate": result.get("estimate"),
-                    "currency": result.get("currency"),
-                    "earnings_source": result.get("earnings_source"),
-                    "fetch_status": "success",
-                    "provider_status": result.get("provider_status"),
-                    "provider_error": result.get("provider_error"),
-                    "last_updated": now.strftime("%Y-%m-%d %H:%M:%S"),
-                    "timestamp": now,
-                }
-
+                # Re-read through the DB so the cache reflects the merged row:
+                # a partial refresh (e.g. ex-dividend only) keeps the stored date.
+                # Drop any valid pre-refresh entry first, or the re-read returns
+                # the stale cached row instead of the merged one.
+                self._earnings_cache.pop(normalized_ticker, None)
+                info = self.get_earnings_info(normalized_ticker)
                 logger.info(
                     "Updated earnings for %s: %s (%s) ex-div=%s",
                     ticker,
-                    result["earnings_date"],
-                    result.get("earnings_source", "?"),
-                    result.get("ex_dividend_date"),
+                    info.get("earnings_date"),
+                    info.get("earnings_source") or "?",
+                    info.get("ex_dividend_date"),
                 )
                 return True
             else:

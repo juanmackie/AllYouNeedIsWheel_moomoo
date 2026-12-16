@@ -1,16 +1,22 @@
 """Signals engine: watchlist-union scan, ranking and deployment plan."""
 
 import logging
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from math import floor, isfinite
 
 from api.services.options_data import get_contract_directory
 from api.services.recommendation_ranking import (
+    candidate_diagnostics,
     csp_tail_risk_gate,
-    format_recommendation,
+    format_recommendation_list,
+    held_underlying_set,
     rank_candidates,
+    rank_candidates_research_last,
     rank_key,
+    retained_roll_candidates,
+    select_top_candidates,
 )
 from api.services.recommendation_ranking import (
     mark_research_only_candidate as _mark_research_only_candidate,
@@ -203,15 +209,29 @@ class RecommendationEngine:
         )
         self._preset = get_preset(active_preset)
         self._preset_profile = self._preset.to_screener_profile()
+        # One preset per scan: a switch while it runs is deferred to the next
+        # scan so discovery and scoring never mix two presets (set_active_preset).
+        self._preset_lock = threading.Lock()
+        self._scan_depth = 0
+        self._pending_preset = None
         self._scan_security_types = {}
 
     def set_active_preset(self, key: str) -> dict:
-        """Switch the live engine to a persisted preset (values stay immutable)."""
+        """Switch the live engine to a persisted preset (values stay immutable).
+
+        While a scan runs the switch is deferred to the next scan; the returned
+        dict is the requested preset either way.
+        """
         from core.presets import get_preset
 
-        self._preset = get_preset(key)
-        self._preset_profile = self._preset.to_screener_profile()
-        return self._preset.to_dict()
+        preset = get_preset(key)
+        with self._preset_lock:
+            if self._scan_depth:
+                self._pending_preset = preset
+            else:
+                self._preset = preset
+                self._preset_profile = preset.to_screener_profile()
+        return preset.to_dict()
 
     def _get_connection(self):
         return self._connection_provider._ensure_connection()
@@ -360,12 +380,13 @@ class RecommendationEngine:
                 )
         return skipped, prices
 
-    def _prefilter_discovery(self, tickers, prices, portfolio_context, positions):
+    def _prefilter_discovery(self, tickers, prices, portfolio_context, held_underlyings):
         """Name the symbols whose chain discovery cannot yield a copyable CSP.
 
         Each is skipped with a stated reason and still counts toward coverage
         (honest skip, not a silent drop). Only non-held symbols with a fresh
-        broker price are skipped; held symbols keep full discovery for
+        broker price can be skipped; ``held_underlyings`` (stock, option, and
+        short-option keys already normalized) keep full discovery for
         covered-call and roll evidence. Returns ``{ticker: (status, diagnostic)}``.
 
         * ``skipped_leveraged_etf``: the tail-risk gate makes every new put on a
@@ -382,10 +403,11 @@ class RecommendationEngine:
         cash = safe_float(portfolio_context.get("cash_available_for_csp"))
         skipped = {}
         for ticker in tickers:
-            if ticker in positions or ticker not in prices:
+            underlying = earnings_underlying_ticker(str(ticker)).upper()
+            if underlying in held_underlyings or ticker not in prices:
                 continue
             price = safe_float(prices[ticker].get("last_price"))
-            if earnings_underlying_ticker(str(ticker)).upper() in leveraged:
+            if underlying in leveraged:
                 skipped[ticker] = (
                     STATUS_SKIPPED_LEVERAGED_ETF,
                     self._make_skip_diagnostic(
@@ -773,6 +795,10 @@ class RecommendationEngine:
         short-put collateral) is the affordability constraint; broker buying power is
         returned separately as account context.
 
+        One scan uses one preset from start to finish: a preset switched while it
+        runs is applied by the next scan, so the published ``preset`` block always
+        describes the scan that produced it.
+
         Args:
             limit (int): Number of top signals to return (default: 3, max: 10)
             portfolio_context (dict|None): This run's already-captured account observation.
@@ -790,13 +816,17 @@ class RecommendationEngine:
                 'blocked_signals': [list of diagnostic dicts],
             }
         """
-        from datetime import datetime
-
-        logger.info(f"Getting top {limit} signals (preset={self._preset.key})")
-        start_time = time.time()
-
         try:
-            # Preset is resolved in __init__; nothing to reconfigure per run.
+            with self._preset_lock:
+                if self._scan_depth == 0 and self._pending_preset is not None:
+                    self._preset = self._pending_preset
+                    self._preset_profile = self._preset.to_screener_profile()
+                    self._pending_preset = None
+                self._scan_depth += 1
+
+            logger.info(f"Getting top {limit} signals (preset={self._preset.key})")
+            start_time = time.time()
+
             # Ensure connection
             conn_start = time.time()
             conn = self._get_connection()
@@ -811,6 +841,8 @@ class RecommendationEngine:
             cash_reserved_for_csp = float(portfolio_context.get("cash_reserved_for_csp", 0) or 0)
             short_calls = portfolio_context.get("short_calls", {})
             short_puts = portfolio_context.get("short_puts", {})
+            held = held_underlying_set(positions, short_puts, short_calls)
+            puts_by_underlying = existing_short_exposure_by_underlying({"short_puts": short_puts})
 
             # ── Scan universe ────────────────────────────────────────────
             # The active CSP scan universe is the signed-in OpenD session's
@@ -918,7 +950,6 @@ class RecommendationEngine:
             watchlist_cached = 0
             watchlist_errors = 0
             skipped_csp_diagnostics = []
-            ticker_diagnostics = {}
             scan_quote_fetched_at = {}
             scan_status_by_ticker = {}
             covered_call_failures = []
@@ -945,7 +976,7 @@ class RecommendationEngine:
                 prechecked, prices = self._precheck_watchlist_cash_fit(conn, effective_watchlist, portfolio_context)
                 scan_quote_fetched_at = {ticker: datetime.now(timezone.utc).isoformat() for ticker in prices}
                 skipped_csp_diagnostics.extend(prechecked)
-                prefiltered = self._prefilter_discovery(effective_watchlist, prices, portfolio_context, positions)
+                prefiltered = self._prefilter_discovery(effective_watchlist, prices, portfolio_context, held)
                 for ticker, (status, diagnostic) in prefiltered.items():
                     scan_status_by_ticker[ticker] = status
                     if diagnostic:
@@ -1011,7 +1042,8 @@ class RecommendationEngine:
                 )
 
             for ticker in scan_watchlist:
-                is_held = ticker in positions
+                underlying = earnings_underlying_ticker(str(ticker)).upper()
+                is_held = underlying in held
 
                 # Score decisions are recomputed on every run from cached raw
                 # evidence (C01); the evidence cache lookup happens inside the
@@ -1044,7 +1076,7 @@ class RecommendationEngine:
                         skipped_csp_diagnostics.append(result)
                         continue
                     result["held_position"] = is_held
-                    result["existing_position"] = short_puts.get(ticker, 0)
+                    result["existing_position"] = puts_by_underlying.get(underlying, 0)
                     result["security_type"] = security_types.get(str(ticker).upper().split(".")[-1], "stock")
                     result_fetched_at = str(
                         result.get("quote_fetched_at_utc")
@@ -1119,7 +1151,7 @@ class RecommendationEngine:
 
                         total_possible_calls = floor(shares_owned / 100)
                         existing_short_calls = existing_short_calls_by_ticker.get(ticker, 0)
-                        existing_short_puts = short_puts.get(ticker, 0)
+                        existing_short_puts = puts_by_underlying.get(earnings_underlying_ticker(str(ticker)).upper(), 0)
 
                         logger.info(
                             f"{ticker}: {shares_owned} shares, {total_possible_calls} possible calls, "
@@ -1290,53 +1322,25 @@ class RecommendationEngine:
             eligible_watchlist_csp_candidates = _apply_data_quality_gate(watchlist_csp_candidates)
 
             all_candidates = eligible_covered_call_candidates + eligible_watchlist_csp_candidates
-            for opt in all_candidates:
-                t = opt.get("ticker", "UNKNOWN")
-                annualized = opt.get("annualized_return", 0) or 0
-                if t not in ticker_diagnostics:
-                    ticker_diagnostics[t] = {
-                        "top_annualized_return": annualized,
-                        "candidate_count": 0,
-                        "filtered_out": False,
-                    }
-                else:
-                    ticker_diagnostics[t]["top_annualized_return"] = max(
-                        ticker_diagnostics[t]["top_annualized_return"], annualized
-                    )
-                ticker_diagnostics[t]["candidate_count"] += 1
+            ticker_diagnostics = candidate_diagnostics(all_candidates)
 
             # ── Unified deterministic ranking (see recommendation_ranking) ──
-            all_candidates = sorted(all_candidates, key=lambda opt: (bool(opt.get("research_only")), rank_key(opt)))
+            all_candidates = rank_candidates_research_last(all_candidates)
 
             # ── Build lane results with diversity safeguard ──────────
             # Portfolio-aware concentration guard: an underlying you already
             # have short options on gets at most ONE new pick, not max_per.
             short_exposure = existing_short_exposure_by_underlying(portfolio_context)
 
-            def _select_top(candidates, max_per=1):
-                """Select top candidates with at most max_per per canonical underlying."""
-                selected = []
-                for opt in candidates:
-                    t = opt.get("ticker", "UNKNOWN")
-                    cu = canonical_underlying(t)
-                    already_on = int(short_exposure.get(str(cu).upper(), 0) or 0)
-                    effective_cap = min(max_per, 1) if already_on > 0 else max_per
-                    count = sum(1 for o in selected if canonical_underlying(o.get("ticker", "UNKNOWN")) == cu)
-                    opt["existing_exposure_contracts"] = already_on
-                    if count < effective_cap:
-                        selected.append(opt)
-                return selected
-
-            top_covered_calls = _select_top(rank_candidates(eligible_covered_call_candidates), max_per=1)
-            top_watchlist_csp = _select_top(
-                sorted(
-                    eligible_watchlist_csp_candidates, key=lambda opt: (bool(opt.get("research_only")), rank_key(opt))
-                ),
-                max_per=2,
+            top_covered_calls = select_top_candidates(
+                rank_candidates(eligible_covered_call_candidates), short_exposure, max_per=1
+            )
+            top_watchlist_csp = select_top_candidates(
+                rank_candidates_research_last(eligible_watchlist_csp_candidates), short_exposure, max_per=2
             )
 
             # Single ranked signal pipeline combining CSPs and covered calls.
-            signals = _select_top(all_candidates, max_per=2)[:limit]
+            signals = select_top_candidates(all_candidates, short_exposure, max_per=2)[:limit]
 
             # Log per-ticker diagnostics
             for t, diag in sorted(
@@ -1348,12 +1352,9 @@ class RecommendationEngine:
                 )
 
             # Format the unified signal list.
-            def _format_rec_list(candidates, start_rank=1):
-                return [format_recommendation(opt, rank) for rank, opt in enumerate(candidates, start_rank)]
-
-            formatted_signals = _format_rec_list(signals)
-            formatted_cc = _format_rec_list(top_covered_calls)
-            formatted_csp = _format_rec_list(top_watchlist_csp)
+            formatted_signals = format_recommendation_list(signals)
+            formatted_cc = format_recommendation_list(top_covered_calls)
+            formatted_csp = format_recommendation_list(top_watchlist_csp)
 
             # One combined allocation from the copy-addressable CSP lane.
             deployment = deployment_plan(
@@ -1367,22 +1368,9 @@ class RecommendationEngine:
                 portfolio_context=portfolio_context,
             )
             held_options = [p for p in positions.values() if safe_float(p.get("position")) < 0 and p.get("option_type")]
-            retained_rolls = []
             all_rolls = rank_candidates(roll_candidates + eligible_watchlist_csp_candidates)
-            for held in held_options:
-                underlying = earnings_underlying_ticker(str(held.get("symbol") or "")).upper()
-                matching = [
-                    c
-                    for c in all_rolls
-                    if earnings_underlying_ticker(str(c.get("ticker") or "")).upper() == underlying
-                    and c.get("option_type") == held.get("option_type")
-                    and str(c.get("expiration") or "") > str(held.get("expiration") or "")
-                ][:5]
-                for candidate in matching:
-                    candidate = dict(candidate)
-                    candidate["recommended_contracts"] = int(abs(safe_float(held.get("position"))))
-                    retained_rolls.append(candidate)
-            formatted_rolls = _format_rec_list(retained_rolls)
+            retained_rolls = retained_roll_candidates(held_options, all_rolls)
+            formatted_rolls = format_recommendation_list(retained_rolls)
 
             scoring_elapsed = time.time() - cc_start - cc_elapsed
             elapsed = time.time() - start_time
@@ -1518,6 +1506,9 @@ class RecommendationEngine:
         except Exception as e:
             logger.exception(f"Error getting top signals: {e}")
             return {"error": str(e)}
+        finally:
+            with self._preset_lock:
+                self._scan_depth = max(0, self._scan_depth - 1)
 
 
 def _build_csp_profile_summary(profile: dict | None) -> str:

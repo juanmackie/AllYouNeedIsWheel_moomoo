@@ -1066,6 +1066,34 @@ class TestRecommendationEngine(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertLessEqual(result["count"], 1)
 
+    def test_preset_switch_during_scan_applies_to_the_next_scan(self):
+        """A background refresh must publish the preset it scanned with, even
+        when the owner switches preset mid-run."""
+        engine = self._import_engine()
+        engine.set_active_preset("conservative")
+        observed = {}
+
+        def switch_mid_scan(*_args, **_kwargs):
+            engine.set_active_preset("aggressive")
+            observed["key_during_scan"] = engine._preset.key
+            return [], {"AAPL": {"last_price": 150.0}}
+
+        self.mock_watchlist_manager.get_scan_universe.return_value = self._scan_universe(["AAPL"])
+        with (
+            patch.object(engine, "_precheck_watchlist_cash_fit", side_effect=switch_mid_scan),
+            patch("api.services.recommendations.is_market_open", return_value=False),
+        ):
+            first = engine.get_top_recommendations(limit=5)
+
+        self.assertEqual(observed["key_during_scan"], "conservative")
+        self.assertEqual(first["preset"]["key"], "conservative")
+        self.assertEqual(engine._preset.key, "conservative")
+
+        second = engine.get_top_recommendations(limit=5)
+
+        self.assertEqual(second["preset"]["key"], "aggressive")
+        self.assertEqual(engine._preset.key, "aggressive")
+
 
 class TestRecommendationEngineStripPrefix(unittest.TestCase):
     """Test ticker prefix stripping delegates to utils."""

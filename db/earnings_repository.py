@@ -24,6 +24,13 @@ class EarningsRepository:
         earnings_source=None,
         ex_dividend_date=None,
     ):
+        """Upsert one ticker's event row.
+
+        ``earnings_date`` and ``ex_dividend_date`` merge with the stored row:
+        a refresh that does not carry one of them (for example an
+        ex-dividend-only lookup) keeps the stored value instead of erasing it.
+        Returns True only after the write is committed.
+        """
         try:
             with pooled_connection(self.db_path) as conn:
                 cursor = conn.cursor()
@@ -38,7 +45,7 @@ class EarningsRepository:
                      ex_dividend_date)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(ticker) DO UPDATE SET
-                        earnings_date = excluded.earnings_date,
+                        earnings_date = COALESCE(excluded.earnings_date, earnings_calendar.earnings_date),
                         last_updated = excluded.last_updated,
                         fetch_status = excluded.fetch_status,
                         error_message = excluded.error_message,
@@ -47,7 +54,7 @@ class EarningsRepository:
                         estimate = excluded.estimate,
                         currency = excluded.currency,
                         earnings_source = excluded.earnings_source,
-                        ex_dividend_date = excluded.ex_dividend_date
+                        ex_dividend_date = COALESCE(excluded.ex_dividend_date, earnings_calendar.ex_dividend_date)
                 """,
                     (
                         ticker,

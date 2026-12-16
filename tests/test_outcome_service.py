@@ -280,7 +280,8 @@ class TestBuildOutcomeRecords(unittest.TestCase):
         self.assertAlmostEqual(rec["filled_credit_per_contract"], 105.0)
         self.assertAlmostEqual(rec["quoted_credit_per_contract"], 110.0)
         self.assertAlmostEqual(rec["slippage_per_contract"], -5.0)
-        self.assertAlmostEqual(rec["slippage_dollars"], -500.0)
+        # One contract, so dollars-per-contract slippage is the total.
+        self.assertAlmostEqual(rec["slippage_dollars"], -5.0)
         self.assertAlmostEqual(rec["fees_total"], 2.0)
         self.assertAlmostEqual(rec["gross_premium_pnl"], 75.0)
         self.assertAlmostEqual(rec["unrealized_premium_dollars"], 0.0)
@@ -288,6 +289,23 @@ class TestBuildOutcomeRecords(unittest.TestCase):
         self.assertFalse(rec["open"])
         self.assertEqual(len(rec["fills"]), 2)
         self.assertAlmostEqual(rec["fills"][0]["price_per_contract"], 105.0)
+
+    def test_slippage_dollars_scales_by_contracts_not_multiplier_again(self):
+        """Credits are already dollars-per-contract: two contracts at a $5
+        shortfall each lose $10, not $1000 (a second ×100 multiplier)."""
+        records = build_outcome_records(
+            [_snapshot([_signal()])],
+            [
+                _fill(side="SELL", qty=2, price=1.05, fees=2.0, captured_at="2026-01-05T14:30:00"),
+                _fill(side="BUY", qty=2, price=0.30, fees=2.0, captured_at="2026-02-05T14:30:00"),
+            ],
+            now=NOW,
+        )
+        rec = records[0]
+        self.assertAlmostEqual(rec["filled_credit_per_contract"], 105.0)
+        self.assertAlmostEqual(rec["quoted_credit_per_contract"], 110.0)
+        self.assertAlmostEqual(rec["slippage_per_contract"], -5.0)
+        self.assertAlmostEqual(rec["slippage_dollars"], -10.0)
 
     def test_equal_quote_and_fill_credit_zero_slippage(self):
         """A $200 quoted contract credit filled at $2/share is $200, NEVER a

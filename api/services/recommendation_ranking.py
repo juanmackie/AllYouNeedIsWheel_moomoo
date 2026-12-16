@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from core.run_model import is_roll_target_eligible  # noqa: F401 - re-exported for api callers
 from core.scoring_factors import capital_velocity_per_day, premium_velocity_per_day
-from core.ticker_utils import earnings_underlying_ticker
+from core.ticker_utils import canonical_underlying, earnings_underlying_ticker
 from core.utils import safe_float
 
 LEVERAGED_ETF = "leveraged_etf"
@@ -97,6 +97,86 @@ def rank_key(candidate: dict):
 def rank_candidates(candidates: list) -> list:
     """Sort candidates by the deterministic shortlist ordering."""
     return sorted(candidates, key=rank_key)
+
+
+def rank_candidates_research_last(candidates: list) -> list:
+    """Sort by the shortlist ordering with research-only candidates last."""
+    return sorted(candidates, key=lambda opt: (bool(opt.get("research_only")), rank_key(opt)))
+
+
+def candidate_diagnostics(candidates: list) -> dict:
+    """Per-ticker candidate counts and best annualized return for scan logs."""
+    diagnostics = {}
+    for opt in candidates:
+        ticker = opt.get("ticker", "UNKNOWN")
+        annualized = opt.get("annualized_return", 0) or 0
+        if ticker not in diagnostics:
+            diagnostics[ticker] = {
+                "top_annualized_return": annualized,
+                "candidate_count": 0,
+                "filtered_out": False,
+            }
+        else:
+            diagnostics[ticker]["top_annualized_return"] = max(diagnostics[ticker]["top_annualized_return"], annualized)
+        diagnostics[ticker]["candidate_count"] += 1
+    return diagnostics
+
+
+def held_underlying_set(positions=None, short_puts=None, short_calls=None) -> set[str]:
+    """Normalized underlyings for every held or short stock/option key.
+
+    Stock keys are bare tickers; option keys are contract codes in both
+    positions and the short books. Normalize every key to its underlying so a
+    holding is never mistaken for a non-held symbol.
+    """
+    held = {
+        earnings_underlying_ticker(str(key or "")).upper()
+        for key in list(positions or {}) + list(short_puts or {}) + list(short_calls or {})
+    }
+    held.discard("")
+    return held
+
+
+def select_top_candidates(candidates, short_exposure, max_per=1) -> list:
+    """Select top candidates with at most max_per per canonical underlying.
+
+    An underlying that already carries short exposure gets at most one new
+    pick. Every inspected candidate is annotated with its existing exposure.
+    """
+    selected = []
+    for opt in candidates:
+        underlying = canonical_underlying(opt.get("ticker", "UNKNOWN"))
+        already_on = int(short_exposure.get(str(underlying).upper(), 0) or 0)
+        effective_cap = min(max_per, 1) if already_on > 0 else max_per
+        count = sum(1 for o in selected if canonical_underlying(o.get("ticker", "UNKNOWN")) == underlying)
+        opt["existing_exposure_contracts"] = already_on
+        if count < effective_cap:
+            selected.append(opt)
+    return selected
+
+
+def retained_roll_candidates(held_options, ranked_candidates, max_matches=5) -> list:
+    """Copy the roll candidates retained for each held short option.
+
+    A candidate matches when it shares the held option's underlying and option
+    type and expires later. The first max_matches per holding are kept in rank
+    order, and each copy carries the held contract count as its recommendation.
+    """
+    retained = []
+    for held in held_options:
+        underlying = earnings_underlying_ticker(str(held.get("symbol") or "")).upper()
+        matching = [
+            candidate
+            for candidate in ranked_candidates
+            if earnings_underlying_ticker(str(candidate.get("ticker") or "")).upper() == underlying
+            and candidate.get("option_type") == held.get("option_type")
+            and str(candidate.get("expiration") or "") > str(held.get("expiration") or "")
+        ][:max_matches]
+        for candidate in matching:
+            copy = dict(candidate)
+            copy["recommended_contracts"] = int(abs(safe_float(held.get("position"))))
+            retained.append(copy)
+    return retained
 
 
 def mark_research_only_candidate(candidate: dict, reason: str | None = None) -> dict:
@@ -260,3 +340,8 @@ def format_recommendation(option: dict, rank: int = 0) -> dict:
         # CSP tail-risk gate code (leveraged_etf, earnings_before_expiry, earnings_unknown); None when ungated.
         "risk_gate": option.get("risk_gate"),
     }
+
+
+def format_recommendation_list(candidates: list, start_rank: int = 1) -> list:
+    """Format ranked candidates into recommendation payloads with running ranks."""
+    return [format_recommendation(opt, rank) for rank, opt in enumerate(candidates, start_rank)]
