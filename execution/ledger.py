@@ -8,7 +8,8 @@ own broker interaction, and every write is parameterized SQL in a short
 
 Design rules:
 - Idempotency is the caller's contract: one ``(env, account, run, action,
-  revision, leg)`` intent key reserves at most one order row, forever.
+  revision, leg)`` intent key reserves at most one live order row, forever;
+  a live reservation supersedes a same-key dry-run simulation row.
 - Terminal orders are immutable in state, so a replay cannot resurrect an
   order that the broker already settled.
 - The kill switch and consecutive-error counter persist per
@@ -350,8 +351,9 @@ class ExecutionLedger:
 
         Returns ``(record, True)`` when this call created the row and
         ``(existing_record, False)`` when the intent key was already present.
-        The existing record is never rewritten, so a retry cannot duplicate a
-        leg or silently re-arm a settled one.
+        An existing live record is never rewritten, so a retry cannot duplicate
+        a leg or silently re-arm a settled one. A live reservation supersedes
+        a same-key dry-run simulation row; a dry-run never overwrites live state.
         """
         env = _normalize_env(env)
         account_id = _require_text("account_id", account_id)
