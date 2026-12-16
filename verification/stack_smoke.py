@@ -258,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keep", action="store_true", help="keep the temporary state directory")
     args = parser.parse_args(argv)
 
+    (ROOT / "_tmp").mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="stack-smoke-", dir=str(ROOT / "_tmp")))
     (work / "logs").mkdir(parents=True, exist_ok=True)
     fake_opend: socket.socket | None = None

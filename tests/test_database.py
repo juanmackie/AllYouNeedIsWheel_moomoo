@@ -12,6 +12,8 @@ import tempfile
 import threading
 import unittest
 from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
 
 from core.run_model import RefreshAttempt
 from db.database import OptionsDatabase
@@ -638,11 +640,21 @@ class TestDatabaseMigrations(unittest.TestCase):
         os.rmdir(self.temp_dir)
 
     def test_default_db_path_is_resolved(self):
-        """Test that OptionsDatabase resolves the default path correctly"""
-        db = OptionsDatabase()
-        self.assertIsNotNone(db)
-        self.assertTrue(str(db.db_path).endswith("options.db"))
-        db.close()
+        """Resolve the default path beside the db package without opening the repo DB."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            fake_package = Path(temp_dir) / "db"
+            fake_package.mkdir()
+            fake_module = fake_package / "database.py"
+            fake_module.write_text("", encoding="utf-8")
+            # The default path is derived from db.database.__file__ at construction.
+            with patch("db.database.__file__", str(fake_module)):
+                db = OptionsDatabase()
+                try:
+                    self.assertEqual(Path(db.db_path), (Path(temp_dir) / "options.db").resolve())
+                finally:
+                    db_path = str(db.db_path)
+                    db.close()
+                    close_connection_pool(db_path)
 
 
 # ═══════════════════════════════════════════════════════════════════

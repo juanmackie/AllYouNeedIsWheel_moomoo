@@ -6,10 +6,11 @@ import { revalidateCopy } from './api-run.js';
 export function copyEligibility(rec) {
     const el = rec?.eligibility || {};
     const mode = el.mode === 'live' || el.mode === 'staged' ? el.mode : 'review_only';
+    const canCopy = mode === 'live' || mode === 'staged';
     const reasons = Array.isArray(el.reasons) && el.reasons.length
         ? el.reasons.slice()
-        : ['candidate is not copy eligible'];
-    return { canCopy: mode === 'live' || mode === 'staged', mode, reasons, staged: mode === 'staged' };
+        : canCopy ? [] : ['candidate is not copy eligible'];
+    return { canCopy, mode, reasons, staged: mode === 'staged' };
 }
 
 export function contractFingerprint(rec) {

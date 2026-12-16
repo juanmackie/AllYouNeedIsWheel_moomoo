@@ -20,13 +20,31 @@ vi.mock('../../frontend/static/js/dashboard/panel-loading.js', () => ({
   failPanelLoading: vi.fn(),
 }));
 
-vi.mock('../../frontend/static/js/utils/formatters.js', () => ({
-  escapeHtml: vi.fn((value) => String(value ?? '')),
-  formatCurrency: vi.fn((v) => `$${v.toFixed(2)}`),
-  formatPercent: vi.fn((v) => `${v.toFixed(1)}%`),
-}));
+vi.mock('../../frontend/static/js/utils/formatters.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    // Keep the real escapeHtml so an escaping regression cannot hide behind an
+    // identity mock; only the display formatters are stubbed.
+    formatCurrency: vi.fn((v) => `$${v.toFixed(2)}`),
+    formatPercent: vi.fn((v) => `${v.toFixed(1)}%`),
+  };
+});
 
 import StateModel from '../../frontend/static/js/utils/state-model.js';
+import { fetchRunState } from '../../frontend/static/js/dashboard/api-run.js';
+
+const isCallSignal = (signal) => String(signal?.option_type || '').toUpperCase() === 'CALL';
+
+/** Serve a run envelope with the lane lists the two-lane dashboard renders. */
+function mockRun(envelope) {
+  const signals = Array.isArray(envelope?.signals) ? envelope.signals : [];
+  return fetchRunState.mockResolvedValue({
+    ...envelope,
+    csp_picks: envelope.csp_picks ?? signals.filter((signal) => !isCallSignal(signal)),
+    cc_decisions: envelope.cc_decisions ?? signals.filter(isCallSignal),
+  });
+}
 
 afterEach(async () => {
   const { cleanupTopRecommendations } = await import(
@@ -35,15 +53,36 @@ afterEach(async () => {
   cleanupTopRecommendations?.();
 });
 
-function setupDOM() {
+function setupDOM({ lanes = true } = {}) {
+  const laneMarkup = lanes
+    ? `
+        <div id="csp-section" class="recommendation-lane mb-4">
+          <div id="top-csp-cards" class="row g-3"></div>
+          <details id="csp-remaining">
+            <summary>Other qualifying CSP candidates (<span id="csp-remaining-count">0</span>)</summary>
+            <div id="csp-remaining-list"></div>
+          </details>
+        </div>
+        <div id="cc-section" class="recommendation-lane mb-2">
+          <div id="top-cc-cards" class="row g-3"></div>
+          <details id="cc-remaining">
+            <summary>Other qualifying covered-call candidates (<span id="cc-remaining-count">0</span>)</summary>
+            <div id="cc-remaining-list"></div>
+          </details>
+        </div>`
+    : '<div id="top-recommendations-cards"></div>';
   document.body.innerHTML = `
     <div id="top-recommendations-container">
       <div id="top-recommendations-state"></div>
       <div id="top-recommendations-content" class="d-none">
-        <div id="top-recommendations-cards"></div>
+        ${laneMarkup}
       </div>
       <div id="top-recs-last-updated" class="d-none"></div>
-      <div id="blocked-candidates-section" class="d-none"></div>
+      <div id="strategy-rules" class="d-none"><span id="strategy-rules-text"></span></div>
+      <div id="blocked-candidates-section" class="d-none">
+        <span id="blocked-candidates-count"></span>
+        <div id="blocked-candidates-list"></div>
+      </div>
       <div id="buying-power-indicator" class="d-none">
         <span id="bp-amount"></span>
         <span id="bp-reserved"></span>
@@ -73,6 +112,9 @@ function setupDOM() {
         <span class="strike-price"></span>
         <span class="expiration-date"></span>
         <span class="dte-badge"></span>
+        <span class="capital-velocity"></span>
+        <span class="quote-age"></span>
+        <span class="cc-available-shares"></span>
         <span class="premium-velocity"></span>
         <span class="premium-amount"></span>
         <span class="annualized-return"></span>
@@ -140,7 +182,7 @@ describe('top-recommendations empty state', () => {
       '../../frontend/static/js/dashboard/top-recommendations.js'
     );
     const { fetchRunState } = await import('../../frontend/static/js/dashboard/api-run.js');
-    fetchRunState.mockResolvedValue({
+    mockRun({
       attempt: {},
       taken_links: [],
       snapshot: {
@@ -180,7 +222,7 @@ describe('top-recommendations empty state', () => {
         ...cashFields,
       },
     });
-    fetchRunState.mockResolvedValue(envelope({
+    mockRun(envelope({
       cash_available_for_csp: 5000,
       cash_reserved_for_csp: null,
       broker_buying_power: null,
@@ -192,7 +234,7 @@ describe('top-recommendations empty state', () => {
     expect(document.getElementById('bp-reserved').textContent).toBe('—');
     expect(document.getElementById('bp-broker').textContent).toBe('—');
 
-    fetchRunState.mockResolvedValue(envelope({
+    mockRun(envelope({
       cash_available_for_csp: 0,
       cash_reserved_for_csp: 0,
       broker_buying_power: 0,
@@ -202,7 +244,7 @@ describe('top-recommendations empty state', () => {
     expect(document.getElementById('bp-reserved').textContent).toBe('$0.00');
     expect(document.getElementById('bp-broker').textContent).toBe('$0.00');
 
-    fetchRunState.mockResolvedValue(envelope({}));
+    mockRun(envelope({}));
     await loadTopRecommendations(false);
     expect(document.getElementById('bp-amount').textContent).toBe('—');
     expect(document.getElementById('bp-reserved').textContent).toBe('—');
@@ -215,7 +257,7 @@ describe('top-recommendations empty state', () => {
       '../../frontend/static/js/dashboard/top-recommendations.js'
     );
     const { fetchRunState } = await import('../../frontend/static/js/dashboard/api-run.js');
-    fetchRunState.mockResolvedValue({
+    mockRun({
       attempt: {},
       taken_links: [],
       snapshot: {
@@ -246,7 +288,7 @@ describe('top-recommendations empty state', () => {
       '../../frontend/static/js/dashboard/api-run.js'
     );
 
-    fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       signals: [],
       count: 0,
@@ -278,7 +320,7 @@ describe('top-recommendations empty state', () => {
       '../../frontend/static/js/dashboard/api-run.js'
     );
 
-    fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       signals: [],
       count: 0,
@@ -331,7 +373,7 @@ describe('top-recommendations OpenD-unavailable state', () => {
       '../../frontend/static/js/dashboard/api-run.js'
     );
 
-    fetchRunState.mockResolvedValue({
+    mockRun({
       signals: [],
       count: 0,
       error: 'OpenD unavailable',
@@ -381,7 +423,7 @@ describe('top-recommendations generating state', () => {
       '../../frontend/static/js/dashboard/api-run.js'
     );
 
-    fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       generating: true,
       count: 0,
@@ -436,7 +478,7 @@ describe('top-recommendations unknown IV status', () => {
       '../../frontend/static/js/dashboard/api-run.js'
     );
 
-    fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       count: 1,
       signals: [
@@ -489,7 +531,7 @@ describe('top-recommendations unknown IV status', () => {
 
     const { fetchRunState } = await import('../../frontend/static/js/dashboard/api-run.js');
 
-    fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       count: 1,
       signals: [
@@ -530,7 +572,7 @@ describe('top-recommendations unknown IV status', () => {
 
     const { fetchRunState } = await import('../../frontend/static/js/dashboard/api-run.js');
 
-    fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       count: 1,
       signals: [
@@ -589,7 +631,7 @@ describe('top-recommendations missing-risk badge (display-only event tier)', () 
     const { fetchRunState } = await import(
       '../../frontend/static/js/dashboard/api-run.js'
     );
-    fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       count: 1,
       signals: [signal],
@@ -727,7 +769,7 @@ describe('top-recommendations source badges', () => {
     );
 
     const now = new Date().toISOString();
-    fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       count: 1,
       generated_at: now,
@@ -826,7 +868,7 @@ describe('top-recommendations source badges', () => {
       '../../frontend/static/js/dashboard/api-run.js'
     );
 
-    fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       tradeable: true,
       run: { run_id: 'ad-hoc-live', market_state: 'open', status: 'ready' },
@@ -883,7 +925,7 @@ describe('top-recommendations source badges', () => {
       '../../frontend/static/js/dashboard/api-run.js'
     );
 
-    fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       tradeable: false,
       status: 'ready',
@@ -951,7 +993,7 @@ describe('C03 copy eligibility at the point of use', () => {
     const { fetchRunState, revalidateCopy } = await import(
       '../../frontend/static/js/dashboard/api-run.js'
     );
-    fetchRunState.mockResolvedValue(envelope);
+    mockRun(envelope);
     revalidateCopy.mockResolvedValue(
       reval ?? {
         ok: true, matched_run: true, matched_contract: true,
@@ -1083,7 +1125,7 @@ describe('P1a revalidate-then-copy', () => {
     const { fetchRunState, revalidateCopy } = await import(
       '../../frontend/static/js/dashboard/api-run.js'
     );
-    fetchRunState.mockResolvedValue({
+    mockRun({
       success: true, tradeable: true, status: 'ready',
       run: baseRun, signals: [signal], count: 1, generated_at: '2026-05-24T12:00:00',
     });
@@ -1212,38 +1254,6 @@ describe('top-recommendations strategy lanes (preset rules + two sections)', () 
     document.body.innerHTML = '';
   });
 
-  // Lane-enabled DOM: adds the strategy-rules banner, the csp/cc lane sections
-  // with top-3 + remaining containers, and the rejected-candidates list.
-  function setupLaneDOM() {
-    setupDOM();
-    const extra = document.createElement('div');
-    extra.innerHTML = `
-      <div id="strategy-rules" class="d-none"><span id="strategy-rules-text"></span></div>
-      <div id="csp-section">
-        <div id="top-csp-cards" class="row g-3"></div>
-        <details id="csp-remaining"><summary>Remaining CSP candidates (<span id="csp-remaining-count"></span>)</summary><div id="csp-remaining-list"></div></details>
-      </div>
-      <div id="cc-section">
-        <div id="top-cc-cards" class="row g-3"></div>
-        <details id="cc-remaining"><summary>Remaining CC candidates (<span id="cc-remaining-count"></span>)</summary><div id="cc-remaining-list"></div></details>
-      </div>
-      <div id="blocked-candidates-count"></div>
-      <div id="blocked-candidates-list"></div>
-    `;
-    // Extend the card template with the lane-era fields under test. The
-    // template's nodes live in its content fragment, not the document tree.
-    const tpl = document.getElementById('recommendation-card-template');
-    const cardRoot = tpl && tpl.content ? tpl.content.querySelector('.recommendation-card') : null;
-    if (cardRoot) {
-      cardRoot.insertAdjacentHTML('beforeend', `
-        <span class="capital-velocity"></span>
-        <span class="quote-age"></span>
-        <span class="cc-available-shares"></span>
-      `);
-    }
-    document.body.appendChild(extra);
-  }
-
   const csp = (i) => ({
     rank: i, ticker: `CSP${i}`, option_type: 'PUT', signal_type: 'csp',
     strike: 90 + i, expiration: '20260515', dte: 21,
@@ -1277,7 +1287,7 @@ describe('top-recommendations strategy lanes (preset rules + two sections)', () 
     const { fetchRunState } = await import(
       '../../frontend/static/js/dashboard/api-run.js'
     );
-    fetchRunState.mockResolvedValue(envelope);
+    mockRun(envelope);
     await initializeTopRecommendations();
     await loadTopRecommendations(true);
     await vi.dynamicImportSettled?.();
@@ -1285,7 +1295,7 @@ describe('top-recommendations strategy lanes (preset rules + two sections)', () 
   }
 
   it('renders the active preset screening rules (read-only) and both lanes', async () => {
-    setupLaneDOM();
+    setupDOM();
     cleanup = (await import('../../frontend/static/js/dashboard/top-recommendations.js')).cleanupTopRecommendations;
 
     await renderWith({
@@ -1334,7 +1344,7 @@ describe('top-recommendations strategy lanes (preset rules + two sections)', () 
   });
 
   it('keeps both lanes always visible and lists remaining candidates below each', async () => {
-    setupLaneDOM();
+    setupDOM();
     cleanup = (await import('../../frontend/static/js/dashboard/top-recommendations.js')).cleanupTopRecommendations;
 
     await renderWith({
@@ -1370,7 +1380,7 @@ describe('top-recommendations strategy lanes (preset rules + two sections)', () 
   });
 
   it('shows executable bid, ROI/day, collateral vs shares, qty, quote age, and event per candidate', async () => {
-    setupLaneDOM();
+    setupDOM();
     cleanup = (await import('../../frontend/static/js/dashboard/top-recommendations.js')).cleanupTopRecommendations;
 
     await renderWith({
@@ -1410,7 +1420,7 @@ describe('top-recommendations strategy lanes (preset rules + two sections)', () 
   });
 
   it('renders the full rejection explanations from the rejected list', async () => {
-    setupLaneDOM();
+    setupDOM();
     cleanup = (await import('../../frontend/static/js/dashboard/top-recommendations.js')).cleanupTopRecommendations;
 
     await renderWith({
@@ -1440,7 +1450,7 @@ describe('top-recommendations strategy lanes (preset rules + two sections)', () 
   });
 
   it('copies a ticket from a remaining (out-of-shortlist) lane candidate', async () => {
-    setupLaneDOM();
+    setupDOM();
     cleanup = (await import('../../frontend/static/js/dashboard/top-recommendations.js')).cleanupTopRecommendations;
 
     const { revalidateCopy } = await import('../../frontend/static/js/dashboard/api-run.js');
@@ -1494,35 +1504,6 @@ describe('saved run reproduction (3 CSP + 4 CC + 25 rejected)', () => {
     document.body.innerHTML = '';
   });
 
-  // Lane-enable the DOM exactly like the existing strategy-lanes block.
-  function setupLaneDOM() {
-    setupDOM();
-    const extra = document.createElement('div');
-    extra.innerHTML = `
-      <div id="strategy-rules" class="d-none"><span id="strategy-rules-text"></span></div>
-      <div id="csp-section">
-        <div id="top-csp-cards" class="row g-3"></div>
-        <details id="csp-remaining"><summary>Remaining CSP candidates (<span id="csp-remaining-count"></span>)</summary><div id="csp-remaining-list"></div></details>
-      </div>
-      <div id="cc-section">
-        <div id="top-cc-cards" class="row g-3"></div>
-        <details id="cc-remaining"><summary>Remaining CC candidates (<span id="cc-remaining-count"></span>)</summary><div id="cc-remaining-list"></div></details>
-      </div>
-      <div id="blocked-candidates-count"></div>
-      <div id="blocked-candidates-list"></div>
-    `;
-    const tpl = document.getElementById('recommendation-card-template');
-    const cardRoot = tpl && tpl.content ? tpl.content.querySelector('.recommendation-card') : null;
-    if (cardRoot) {
-      cardRoot.insertAdjacentHTML('beforeend', `
-        <span class="capital-velocity"></span>
-        <span class="quote-age"></span>
-        <span class="cc-available-shares"></span>
-      `);
-    }
-    document.body.appendChild(extra);
-  }
-
   const cspPick = (i) => ({
     rank: i, ticker: `CSP${i}`, option_type: 'PUT', signal_type: 'csp',
     strike: 90 + i, expiration: '20260619', dte: 21,
@@ -1574,7 +1555,7 @@ describe('saved run reproduction (3 CSP + 4 CC + 25 rejected)', () => {
     const { fetchRunState } = await import(
       '../../frontend/static/js/dashboard/api-run.js'
     );
-    fetchRunState.mockResolvedValue(envelope);
+    mockRun(envelope);
     await initializeTopRecommendations();
     await loadTopRecommendations(true);
     await vi.dynamicImportSettled?.();
@@ -1582,7 +1563,7 @@ describe('saved run reproduction (3 CSP + 4 CC + 25 rejected)', () => {
   }
 
   it('renders both strategy sections at the saved-run counts (3 CSP / 4 CC)', async () => {
-    setupLaneDOM();
+    setupDOM();
     cleanup = (await import('../../frontend/static/js/dashboard/top-recommendations.js')).cleanupTopRecommendations;
     await renderWith(savedRunEnvelope());
 
@@ -1600,7 +1581,7 @@ describe('saved run reproduction (3 CSP + 4 CC + 25 rejected)', () => {
   });
 
   it('exposes all 25 rejection explanations, not a top-3 truncation', async () => {
-    setupLaneDOM();
+    setupDOM();
     cleanup = (await import('../../frontend/static/js/dashboard/top-recommendations.js')).cleanupTopRecommendations;
     await renderWith(savedRunEnvelope());
 
@@ -1617,7 +1598,7 @@ describe('saved run reproduction (3 CSP + 4 CC + 25 rejected)', () => {
   });
 
   it('renders an em-dash for unavailable candidate values, never a zero', async () => {
-    setupLaneDOM();
+    setupDOM();
     cleanup = (await import('../../frontend/static/js/dashboard/top-recommendations.js')).cleanupTopRecommendations;
     const missing = cspPick(4);
     delete missing.capital_velocity_per_day;
@@ -1651,7 +1632,7 @@ describe('saved run reproduction (3 CSP + 4 CC + 25 rejected)', () => {
   });
 
   it('never renders execution-capable controls on the saved run', async () => {
-    setupLaneDOM();
+    setupDOM();
     cleanup = (await import('../../frontend/static/js/dashboard/top-recommendations.js')).cleanupTopRecommendations;
     await renderWith(savedRunEnvelope());
 
@@ -1732,7 +1713,7 @@ describe('top-recommendations owner-recorded taken link', () => {
     );
     cleanup = cleanupTopRecommendations;
     const api = await import('../../frontend/static/js/dashboard/api-run.js');
-    api.fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       count: 1,
       signals: [SIGNAL],
@@ -1867,7 +1848,7 @@ describe('top-recommendations signal yield and downside framing', () => {
     );
     cleanup = cleanupTopRecommendations;
     const api = await import('../../frontend/static/js/dashboard/api-run.js');
-    api.fetchRunState.mockResolvedValue({
+    mockRun({
       success: true,
       count: signals.length,
       signals,
@@ -1967,5 +1948,77 @@ describe('top-recommendations signal yield and downside framing', () => {
     const line = cards[0].querySelector('.csp-downside');
     expect(line.classList.contains('d-none')).toBe(true);
     expect(line.textContent).toBe('');
+  });
+});
+
+describe('top-recommendations legacy single-grid fallback', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setupDOM({ lanes: false });
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('renders signals into the combined grid when the two-lane DOM is absent', async () => {
+    const { initializeTopRecommendations } = await import(
+      '../../frontend/static/js/dashboard/top-recommendations.js'
+    );
+    mockRun({
+      success: true,
+      count: 1,
+      signals: [{
+        ticker: 'LEGACY', option_type: 'PUT', strike: 50, expiration: '20260515', dte: 21,
+        bid: 1.0, ask: 1.1, mid_price: 1.05, annualized_return: 20, otm_pct: 3,
+        delta: -0.2, iv_rank: 40, iv_status: 'normal',
+      }],
+      generated_at: '2026-05-24T12:00:00',
+    });
+
+    await initializeTopRecommendations();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const grid = document.getElementById('top-recommendations-cards');
+    expect(grid.querySelectorAll('.recommendation-card').length).toBe(1);
+    expect(document.getElementById('top-csp-cards')).toBeNull();
+  });
+});
+
+describe('top-recommendations API-fed text safety', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setupDOM();
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+    delete window.__e2eXss;
+  });
+
+  it('renders API-fed strings literally instead of injecting HTML', async () => {
+    const { initializeTopRecommendations } = await import(
+      '../../frontend/static/js/dashboard/top-recommendations.js'
+    );
+    const hostile = '<img src=x onerror="window.__e2eXss = true">';
+    mockRun({
+      success: true,
+      count: 1,
+      signals: [{
+        ticker: hostile, option_type: 'PUT', strike: 50, expiration: '20260515', dte: 21,
+        bid: 1.0, ask: 1.1, mid_price: 1.05, annualized_return: 20, otm_pct: 3,
+        delta: -0.2, iv_rank: 40, iv_status: 'normal',
+      }],
+      generated_at: '2026-05-24T12:00:00',
+    });
+
+    await initializeTopRecommendations();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const card = document.querySelector('.recommendation-card');
+    expect(card).toBeTruthy();
+    expect(card.querySelector('.ticker-badge').textContent).toBe(hostile);
+    expect(card.querySelector('img')).toBeNull();
+    expect(window.__e2eXss).toBeUndefined();
   });
 });

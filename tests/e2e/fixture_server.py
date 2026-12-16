@@ -54,6 +54,51 @@ sys.path.insert(0, str(REPO_ROOT))
 ET = ZoneInfo("America/New_York")
 WEEKEND_ET = datetime(2026, 9, 5, 12, 0, tzinfo=ET)  # Saturday, noon ET (in the past)
 
+# Ambient configuration that would otherwise override the fixture's temp connection
+# file (config.apply_env_overrides re-applies these after the file is read) or
+# change the app's auth/trust behavior. The fixture is hermetic: it clears them.
+FIXTURE_ENV_OVERRIDES = (
+    "MOOMOO_OPEND_HOST",
+    "MOOMOO_OPEND_PORT",
+    "MOOMOO_PORTFOLIO_ENV",
+    "MOOMOO_SECURITY_FIRM",
+    "MOOMOO_ACCOUNT_ID",
+    "WHEEL_DB_PATH",
+    "MOOMOO_CHAIN_RATE_LIMIT_MAX_REQUESTS",
+    "MOOMOO_CHAIN_RATE_LIMIT_WINDOW_SEC",
+    "MOOMOO_CHAIN_MIN_REQUEST_SPACING_SEC",
+    "CASH_RESERVE_ENABLED",
+    "WATCHLIST",
+    "WHEEL_AUTH_TOKEN",
+    "WHEEL_TRUSTED_HOSTS",
+)
+
+# Set by main() before the app is created. Destructive control endpoints refuse
+# to touch a database outside it (fail closed against a real options.db).
+_FIXTURE_STATE_ROOT: Path | None = None
+
+
+class FixtureStateError(RuntimeError):
+    """The fixture was about to read or write state outside its temp directory."""
+
+
+def _clear_ambient_env_overrides():
+    """Drop ambient env values that would redirect the fixture at real state."""
+    for name in FIXTURE_ENV_OVERRIDES:
+        os.environ.pop(name, None)
+
+
+def _assert_fixture_db_path(db_path, state_root):
+    """Return the resolved db path, or raise when it leaves the fixture root."""
+    resolved_db = Path(db_path).resolve()
+    resolved_root = Path(state_root).resolve()
+    if not resolved_db.is_relative_to(resolved_root):
+        raise FixtureStateError(
+            f"refusing to use database {resolved_db}: it is outside the fixture state root {resolved_root}"
+        )
+    return resolved_db
+
+
 # ---------------------------------------------------------------------------
 # Fixture state (mutated only through the /__e2e/* control endpoints, under lock)
 # ---------------------------------------------------------------------------
@@ -148,7 +193,12 @@ def _fresh_ts():
     return (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
 
 
-def _base_signal(ticker, option_type, expiration, strike, preset_key):
+def _fixture_expiration(dte):
+    """Expiration that stays `dte` days ahead of the fixture clock in every mode."""
+    return (_fixture_now_et().date() + timedelta(days=int(dte))).isoformat()
+
+
+def _base_signal(ticker, option_type, dte, strike, preset_key):
     """Realistic-enough signal dict for the dashboard cards (display + copy)."""
     is_call = option_type == "CALL"
     ts = _fresh_ts()
@@ -159,9 +209,9 @@ def _base_signal(ticker, option_type, expiration, strike, preset_key):
     return {
         "ticker": ticker,
         "option_type": option_type,
-        "expiration": expiration,
+        "expiration": _fixture_expiration(dte),
         "strike": float(strike),
-        "dte": 33,
+        "dte": int(dte),
         "rank": 1,
         "annualized_return": 24.6 if is_call else 18.4,
         "quality_tier": "high",
@@ -233,8 +283,8 @@ def _engine_result(preset_key, overrides=None):
     overrides = overrides or {}
     tickers = _tickers_for_preset(preset_key)
     signals = [
-        _base_signal(tickers[0], "PUT", "2026-11-20", 190.0, preset_key),
-        _base_signal(tickers[1], "CALL", "2026-12-18", 260.0, preset_key),
+        _base_signal(tickers[0], "PUT", 33, 190.0, preset_key),
+        _base_signal(tickers[1], "CALL", 45, 260.0, preset_key),
     ]
     ts = _fresh_ts()
     quote_fetched_at = {t: ts for t in tickers}
@@ -337,7 +387,7 @@ class StubWatchlistManager:
     def __init__(self, db):
         self._db = db
 
-    def get_effective_watchlist(self):
+    def get_effective_watchlist(self, growth_mode_config=None, portfolio_context=None):
         return _tickers_for_preset(self._db.get_setting("wheel_preset") or "balanced")
 
     def get_watchlist_sources(self):
@@ -431,7 +481,7 @@ class StubPortfolioService:
             "fetched_at": datetime.now(timezone.utc).isoformat(),
         }
 
-    def get_positions(self, position_type=None):
+    def get_positions(self, security_type=None):
         return []
 
     def get_weekly_option_income(self):
@@ -456,10 +506,10 @@ class StubIVEarningsService:
         return {}
 
     def update_earnings_data(self, ticker):
-        return {"success": False, "updated": 0}
+        return False
 
-    def batch_update_earnings(self, tickers):
-        return {"successful": 0, "failed": 0}
+    def batch_update_earnings(self, tickers, max_tickers=None):
+        return {"successful": 0, "failed": 0, "errors": []}
 
 
 class StubStrategyLabService:
@@ -634,6 +684,9 @@ def _identity(db):
 
 
 def _wipe_runs(db):
+    if _FIXTURE_STATE_ROOT is None:
+        raise FixtureStateError("fixture state root is not configured; refusing to wipe runs")
+    _assert_fixture_db_path(db.db_path, _FIXTURE_STATE_ROOT)
     from db.database import pooled_connection
 
     with pooled_connection(db.db_path) as conn:
@@ -1050,18 +1103,21 @@ def _get_options_service_for(app):
 
 
 def main(argv=None):
+    global _FIXTURE_STATE_ROOT
     parser = argparse.ArgumentParser(description="E2E fixture server")
     parser.add_argument("--port", type=int, default=8101)
     args = parser.parse_args(argv)
 
-    tmpdir = tempfile.mkdtemp(prefix="ayniwheel_e2e_")
+    _clear_ambient_env_overrides()
+    tmpdir = Path(tempfile.mkdtemp(prefix="ayniwheel_e2e_"))
+    _FIXTURE_STATE_ROOT = tmpdir
     atexit.register(lambda: shutil.rmtree(tmpdir, ignore_errors=True))
 
-    conn_path = Path(tmpdir) / "connection.json"
+    conn_path = tmpdir / "connection.json"
     conn_config = {
         "host": "127.0.0.1",
         "port": 11111,
-        "db_path": str(Path(tmpdir) / "options_e2e.db"),
+        "db_path": str(tmpdir / "options_e2e.db"),
         "portfolio_env": "SIMULATE",
         "account_id": "90001",
         "auto_launch_opend": False,
@@ -1079,6 +1135,7 @@ def main(argv=None):
     app = create_application()
     register_web_routes(app)
     db = app.config["database"]
+    _assert_fixture_db_path(db.db_path, tmpdir)
 
     with app.app_context():
         from flask import current_app

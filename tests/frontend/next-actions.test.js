@@ -34,6 +34,8 @@ describe('next actions desk', () => {
         expect(root.textContent).toContain('Signal only — place manually in Moomoo');
         expect(root.querySelectorAll('.copy-ticket-btn')).toHaveLength(1);
         expect(root.querySelector('.copy-ticket-btn').disabled).toBe(false);
+        // An eligible staged ticket has no ineligibility reason to show.
+        expect(root.querySelector('.copy-ticket-btn').title).toBe('');
         const noAction = root.querySelector('details');
         expect(noAction.querySelector('summary').textContent).toBe('No action needed (2)');
         expect(noAction.textContent).toContain('No qualifying call');
