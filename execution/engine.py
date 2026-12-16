@@ -341,7 +341,7 @@ class ExecutionEngine:
         self._open_orders = orders
         by_id = {str(order.order_id): order for order in orders if str(getattr(order, "order_id", "") or "")}
         reconciled = 0
-        for record in self.ledger.list_active_orders(self.env, self.account_id):
+        for record in self.ledger.list_active_orders(self.env, self.account_id, include_dry_run=False):
             if not record.broker_order_id:
                 if record.state == "PENDING_SUBMIT":
                     continue
@@ -450,7 +450,7 @@ class ExecutionEngine:
 
     def _cancel_ledger_orders(self) -> None:
         """Cancel only working orders owned by this desk's ledger, never unrelated manual orders."""
-        for record in self.ledger.list_active_orders(self.env, self.account_id):
+        for record in self.ledger.list_active_orders(self.env, self.account_id, include_dry_run=False):
             if not record.broker_order_id or record.state not in ("WORKING", "PARTIAL"):
                 continue
             try:
@@ -845,6 +845,7 @@ class ExecutionEngine:
             limit_price=round(max(float(safe_float(limit_price, 0.0) or 0.0), 0.01), 2),
             notional=notional,
             trading_day=cycle.trading_day,
+            dry_run=bool(getattr(self.broker, "dry_run", False)),
         )
         if not created:
             return _Result(

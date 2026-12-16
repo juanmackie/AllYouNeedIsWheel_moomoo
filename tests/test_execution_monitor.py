@@ -70,6 +70,75 @@ def test_build_monitor_snapshot_healthy_and_redacts_account(tmp_path):
     assert "SECRET-9999" not in json.dumps(snap)
 
 
+def test_build_monitor_snapshot_reads_the_ledger_without_writing_it(tmp_path):
+    ledger_path = tmp_path / "ledger.db"
+    heartbeat_path = tmp_path / "ledger.db.heartbeat.json"
+    ledger = ExecutionLedger(ledger_path)
+    ledger.trip_kill_switch("SIMULATE", "ACCT-1", "test trip")
+    before = ledger_path.read_bytes()
+
+    snap = build_monitor_snapshot(
+        env="SIMULATE",
+        account_id="ACCT-1",
+        ledger_path=ledger_path,
+        heartbeat_path=heartbeat_path,
+        now_utc=datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc),
+        tcp_probe_fn=lambda host, port: {"reachable": True, "host": host, "port": port, "error": ""},
+    )
+
+    assert snap["control_state"]["killed"] is True
+    assert ledger_path.read_bytes() == before
+    assert ExecutionLedger(ledger_path).get_control_state("SIMULATE", "ACCT-1")["kill_reason"] == "test trip"
+
+
+def test_build_monitor_snapshot_does_not_create_a_missing_ledger(tmp_path):
+    ledger_path = tmp_path / "missing.db"
+    snap = build_monitor_snapshot(
+        env="SIMULATE",
+        account_id="ACCT-1",
+        ledger_path=ledger_path,
+        heartbeat_path=tmp_path / "missing.db.heartbeat.json",
+        now_utc=datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc),
+        tcp_probe_fn=lambda host, port: {"reachable": False, "host": host, "port": port, "error": "down"},
+    )
+    assert snap["ledger_exists"] is False
+    assert not ledger_path.exists()
+
+
+def test_build_monitor_snapshot_redacts_the_account_inside_intent_keys(tmp_path):
+    ledger_path = tmp_path / "ledger.db"
+    ledger = ExecutionLedger(ledger_path)
+    ledger.reserve_intent(
+        env="SIMULATE",
+        account_id="SECRET-9999",
+        run_id="run-1",
+        action_id="act-1",
+        revision="rev-1",
+        verdict="CLOSE",
+        ticker="AAPL",
+        contract_code="US.AAPL261120P150000",
+        side="BUY",
+        qty=1,
+        limit_price=0.5,
+        notional=50.0,
+        trading_day="2026-11-28",
+    )
+
+    snap = build_monitor_snapshot(
+        env="SIMULATE",
+        account_id="SECRET-9999",
+        ledger_path=ledger_path,
+        heartbeat_path=tmp_path / "ledger.db.heartbeat.json",
+        now_utc=datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc),
+        tcp_probe_fn=lambda host, port: {"reachable": True, "host": host, "port": port, "error": ""},
+    )
+
+    dumped = json.dumps(snap)
+    assert "SECRET-9999" not in dumped
+    assert snap["recent_orders"][0]["intent_key"].startswith("SIMULATE|")
+    assert snap["recent_orders"][0]["intent_key"].endswith("|run-1|act-1|rev-1|single")
+
+
 def test_build_monitor_snapshot_degraded_when_heartbeat_stale_or_killed(tmp_path):
     ledger_path = tmp_path / "ledger.db"
     heartbeat_path = tmp_path / "ledger.db.heartbeat.json"

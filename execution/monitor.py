@@ -26,7 +26,7 @@ from typing import Any
 
 from core.utils import market_now
 from core.wheel_runner import opaque_account_id
-from execution.ledger import ExecutionLedger
+from execution.ledger import ExecutionLedger, redact_intent_key
 
 logger = getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -141,6 +141,8 @@ def _redact_row(row: dict[str, Any]) -> dict[str, Any]:
     copy = dict(row)
     if "account_id" in copy:
         copy["account_id"] = opaque_account_id(str(copy.get("account_id") or ""))
+    if "intent_key" in copy:
+        copy["intent_key"] = redact_intent_key(str(copy.get("intent_key") or ""))
     return copy
 
 
@@ -177,7 +179,8 @@ def build_monitor_snapshot(
 
     ledger_exists = ledger_file.is_file()
     if ledger_exists and account_id:
-        ledger = ExecutionLedger(ledger_file)
+        # Read-only: the monitor may run on a volume that cannot take write locks.
+        ledger = ExecutionLedger(ledger_file, read_only=True)
         trading_day = market_now().strftime("%Y-%m-%d")
         control_state = ledger.get_control_state(env, account_id)
         daily_stats = ledger.daily_stats(env, account_id, trading_day)

@@ -210,6 +210,7 @@ def test_stored_row_round_trips_every_field(ledger):
         trading_day=DAY,
         created_at=record.created_at,
         updated_at=record.updated_at,
+        dry_run=False,
     )
 
 
@@ -348,7 +349,118 @@ def test_records_convert_to_plain_dicts(ledger):
         "trading_day",
         "created_at",
         "updated_at",
+        "dry_run",
     }
+
+
+def test_dry_run_rows_are_tagged_and_excluded_from_caps(ledger):
+    dry, _ = reserve(ledger, action_id="dry", notional=15000.0, dry_run=True)
+    live, _ = reserve(ledger, action_id="live", notional=2500.0)
+    assert dry.dry_run is True and live.dry_run is False
+
+    ledger.transition(dry.intent_key, "WORKING", broker_order_id="DRYRUN-1")
+    ledger.transition(live.intent_key, "WORKING", broker_order_id="ord-1")
+
+    assert ledger.daily_stats(ENV, ACCOUNT, DAY) == {"order_count": 1, "notional": 2500.0}
+    everything = ledger.list_active_orders(ENV, ACCOUNT)
+    assert [row.action_id for row in everything] == ["dry", "live"]
+    assert [row.action_id for row in ledger.list_active_orders(ENV, ACCOUNT, include_dry_run=False)] == ["live"]
+    assert ledger.list_recent_orders(ENV, ACCOUNT)[1].to_dict()["dry_run"] is True
+
+
+def test_existing_ledger_without_dry_run_column_is_migrated(tmp_path):
+    path = tmp_path / "legacy.db"
+    ExecutionLedger(path)
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("ALTER TABLE execution_orders DROP COLUMN dry_run")
+        rows = [
+            ("SIMULATE|ACC-1|run-1|act-1|rev-1|single", "run-1", "act-1", "rev-1", "ord-9", 15000.0),
+            ("SIMULATE|ACC-1|run-2|act-2|rev-2|single", "run-2", "act-2", "rev-2", "DRYRUN-legacy", 9000.0),
+        ]
+        for intent_key, run_id, action_id, revision, broker_order_id, notional in rows:
+            conn.execute(
+                """
+                INSERT INTO execution_orders (
+                    intent_key, env, account_id, run_id, action_id, revision, leg_role, verdict, ticker,
+                    contract_code, side, qty, limit_price, state, broker_order_id, filled_qty,
+                    avg_fill_price, notional, error, trading_day, created_at, updated_at
+                ) VALUES (
+                    ?, 'SIMULATE', 'ACC-1', ?, ?, ?, 'single', 'READY', 'AAPL',
+                    'US.AAPL261120P150000', 'SELL', 1, 1.25, 'WORKING', ?, 0,
+                    NULL, ?, NULL, '2026-10-26', '2026-10-26T00:00:00+00:00', '2026-10-26T00:00:00+00:00'
+                )
+                """,
+                (intent_key, run_id, action_id, revision, broker_order_id, notional),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    migrated = ExecutionLedger(path)
+    live = migrated.get_order("SIMULATE|ACC-1|run-1|act-1|rev-1|single")
+    synthetic = migrated.get_order("SIMULATE|ACC-1|run-2|act-2|rev-2|single")
+    assert live is not None and live.state == "WORKING" and live.dry_run is False
+    assert synthetic is not None and synthetic.state == "WORKING" and synthetic.dry_run is True
+    assert migrated.daily_stats(ENV, ACCOUNT, DAY) == {"order_count": 1, "notional": 15000.0}
+
+
+def test_read_only_ledger_never_creates_or_writes(tmp_path):
+    missing = tmp_path / "missing.db"
+    reader = ExecutionLedger(missing, read_only=True)
+    assert reader.read_only is True
+    assert not missing.exists()
+
+    with pytest.raises(RuntimeError):
+        reserve(reader)
+    assert not missing.exists()
+    with pytest.raises(sqlite3.OperationalError):
+        reader.get_control_state(ENV, ACCOUNT)
+    assert not missing.exists()
+
+
+def test_read_only_ledger_reads_existing_rows_and_refuses_writes(tmp_path):
+    path = tmp_path / "execution.db"
+    writer = ExecutionLedger(path)
+    record, _ = reserve(writer)
+    writer.trip_kill_switch(ENV, ACCOUNT, "manual stop")
+
+    reader = ExecutionLedger(path, read_only=True)
+    assert reader.get_order(record.intent_key) == record
+    assert reader.get_control_state(ENV, ACCOUNT)["killed"] is True
+    with pytest.raises(RuntimeError):
+        reader.trip_kill_switch(ENV, ACCOUNT, "cannot write")
+    assert writer.get_control_state(ENV, ACCOUNT)["kill_reason"] == "manual stop"
+
+
+def test_read_only_ledger_reads_legacy_rows_without_dry_run_column(tmp_path):
+    """A monitor may open an older ledger before the writer migrates it."""
+    path = tmp_path / "legacy-readonly.db"
+    writer = ExecutionLedger(path)
+    record, _ = reserve(writer)
+    writer.transition(record.intent_key, "WORKING", broker_order_id="ord-legacy")
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("ALTER TABLE execution_orders DROP COLUMN dry_run")
+        conn.commit()
+    finally:
+        conn.close()
+
+    reader = ExecutionLedger(path, read_only=True)
+    stored = reader.get_order(record.intent_key)
+    assert stored is not None and stored.dry_run is False
+    assert [row.action_id for row in reader.list_active_orders(ENV, ACCOUNT, include_dry_run=False)] == ["act-1"]
+    assert reader.daily_stats(ENV, ACCOUNT, DAY) == {"order_count": 1, "notional": 15000.0}
+    assert reader.list_recent_orders(ENV, ACCOUNT)[0].dry_run is False
+
+
+def test_redact_intent_key_hides_only_the_account_segment():
+    from core.wheel_runner import opaque_account_id
+    from execution.ledger import redact_intent_key
+
+    redacted = redact_intent_key("SIMULATE|SECRET-9999|run-1|act-1|rev-1|single")
+    assert "SECRET-9999" not in redacted
+    assert redacted.split("|") == ["SIMULATE", opaque_account_id("SECRET-9999"), "run-1", "act-1", "rev-1", "single"]
 
 
 def test_ledger_rejects_non_finite_floats_and_normalizes_env(ledger):

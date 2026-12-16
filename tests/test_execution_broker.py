@@ -721,7 +721,7 @@ def test_probe_cancels_even_when_modify_fails():
     assert ctx.ops() == ["NORMAL", "CANCEL"]
 
 
-def test_probe_falls_back_to_cancel_all_when_cancel_fails():
+def test_probe_records_cancel_failure_without_cancelling_unrelated_orders():
     def modify(modify_order_op, **_):
         if modify_order_op == "CANCEL":
             return RET_ERROR, "cancel rejected"
@@ -735,9 +735,40 @@ def test_probe_falls_back_to_cancel_all_when_cancel_fails():
     )
 
     checks = result["checks"]
-    assert checks["cancel_order"]["ok"] is True
-    assert "cancel_all_orders" in checks["cancel_order"]["detail"]
-    assert "cancel_all_order" in ctx.names()
+    assert checks["cancel_order"]["ok"] is False
+    assert "cancel rejected" in checks["cancel_order"]["detail"]
+    assert "cancel_all_order" not in ctx.names()
+    assert "cancel_order_close" not in checks
+
+
+def test_probe_closes_a_filled_order_with_a_targeted_order():
+    def modify(modify_order_op, **_):
+        if modify_order_op == "CANCEL":
+            return RET_ERROR, "cancel rejected: order filled"
+        return RET_OK, None
+
+    def query(**_kwargs):
+        rows = [
+            dict(row, order_status="FILLED_ALL", dealt_qty=int(row.get("qty") or 1), dealt_avg_price=0.01)
+            for row in ctx.orders
+        ]
+        return RET_OK, pd.DataFrame(rows, columns=ORDER_COLUMNS)
+
+    ctx = FakeTradeContext(accounts=[account("1001")], overrides={"modify_order": modify})
+    ctx.overrides["order_list_query"] = query
+    result = run_simulate_probe(
+        sample_option_code=SAMPLE_CODE,
+        submit_test_order=True,
+        broker_factory=_probe_broker_factory(ctx),
+    )
+
+    checks = result["checks"]
+    assert checks["cancel_order"]["ok"] is False
+    assert checks["cancel_order_close"]["ok"] is True
+    assert "cancel_all_order" not in ctx.names()
+    place_calls = [kwargs for name, _, kwargs in ctx.calls if name == "place_order"]
+    assert len(place_calls) == 2
+    assert place_calls[-1]["trd_side"] == "SELL" and place_calls[-1]["qty"] == 1
 
 
 def test_probe_combo_order_is_cancelled():

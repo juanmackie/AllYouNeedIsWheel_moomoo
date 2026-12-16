@@ -137,7 +137,9 @@ docker compose exec exec-daemon python run_execution.py --status --account-id 22
 # Probe SIMULATE connectivity
 docker compose exec exec-daemon python run_execution.py --probe-sim --account-id 228348
 
-# Trip or clear the kill switch
-docker compose exec exec-daemon python run_execution.py --kill "manual stop" --account-id 228348
-docker compose exec exec-daemon python run_execution.py --unkill --account-id 228348
+# Trip or clear the kill switch for the resolved account id (both SIMULATE and REAL rows)
+docker compose exec exec-daemon python run_execution.py --kill "manual stop" --all-envs --account-id 228348
+docker compose exec exec-daemon python run_execution.py --unkill --all-envs --account-id 228348
+# If the REAL account id differs from the SIMULATE one, halt it separately:
+docker compose exec exec-daemon python run_execution.py --kill "manual stop" --realmoney --confirm-real --account-id <REAL_ID>
 ```

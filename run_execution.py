@@ -15,7 +15,7 @@ for with ``getpass`` and never logged or printed.
 Examples::
 
     python run_execution.py --status
-    python run_execution.py --kill "manual stop"
+    python run_execution.py --kill "manual stop" --all-envs
     python run_execution.py --loop --interval-sec 300
     python run_execution.py --once --live-submit --realmoney --confirm-real --account-id 12345678
 """
@@ -35,9 +35,9 @@ from pathlib import Path
 
 from core.utils import market_now, safe_float
 from execution.broker import MoomooExecutionBroker, format_us_option_code
-from execution.daemon import DEFAULT_INTERVAL_SEC, MIN_CLI_INTERVAL_SEC, ExecutionDaemon
+from execution.daemon import DEFAULT_INTERVAL_SEC, MIN_CLI_INTERVAL_SEC, ExecutionDaemon, InstanceLock
 from execution.engine import EXECUTION_MODES, ExecutionEngine, RiskLimits
-from execution.ledger import ExecutionLedger
+from execution.ledger import ExecutionLedger, redact_intent_key
 from execution.probe import run_simulate_probe
 
 logger = getLogger(__name__)
@@ -47,6 +47,7 @@ ENV_REAL = "REAL"
 DEFAULT_LEDGER_PATH = "execution_ledger.db"
 STATUS_RECENT_LIMIT = 20
 RESOLVABLE_STATES = ("CANCELLED", "FILLED")
+FAILURE_REPORT_STATUSES = frozenset({"error", "killed", "halted"})
 
 
 # --------------------------------------------------------------------------- #
@@ -99,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=None, help="OpenD port (default: connection config)")
     parser.add_argument("--account-id", default=None, help="Broker account id (REAL requires it explicitly)")
     parser.add_argument("--ledger-path", default=None, help="Execution ledger database file")
-    parser.add_argument("--lock-path", default=None, help="Single-instance lock file for --loop")
+    parser.add_argument("--lock-path", default=None, help="Single-instance lock file for --loop/--once")
     parser.add_argument(
         "--reclaim-stale-lock",
         action="store_true",
@@ -155,6 +156,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--avg-fill-price", type=float, default=None, help="Average fill price for --resolve-order")
     parser.add_argument("--sample-code", default=None, help="Contract code for the probe, e.g. US.SPY261218P400000")
     parser.add_argument("--submit-test-order", action="store_true", help="Probe with one $0.01 test order, cancelled")
+    parser.add_argument(
+        "--all-envs",
+        action="store_true",
+        help=(
+            "With --kill/--unkill: also trip/clear the other env's control row for the resolved account id "
+            "(a REAL account with a different id still needs its own --kill --realmoney --confirm-real --account-id)"
+        ),
+    )
     return parser
 
 
@@ -224,6 +233,8 @@ def guard_arguments(args: argparse.Namespace) -> str:
         return "--no-rth-check is refused in REAL mode: session gates protect a real book"
     if getattr(args, "resolve_order", None) and not getattr(args, "resolve_state", None):
         return "--resolve-order requires --resolve-state CANCELLED or FILLED"
+    if getattr(args, "all_envs", False) and not (args.kill or args.unkill):
+        return "--all-envs is only valid with --kill or --unkill"
     return ""
 
 
@@ -423,12 +434,14 @@ def _print(payload: object) -> None:
 
 
 def _redact_account(payload: dict) -> dict:
-    """Replace raw ``account_id`` with its opaque hash before printing to stdout."""
+    """Replace raw account ids in ``account_id`` and ``intent_key`` before printing."""
     from core.wheel_runner import opaque_account_id
 
     redacted = dict(payload)
     if "account_id" in redacted:
         redacted["account_id"] = opaque_account_id(str(redacted.get("account_id") or ""))
+    if "intent_key" in redacted:
+        redacted["intent_key"] = redact_intent_key(str(redacted.get("intent_key") or ""))
     return redacted
 
 
@@ -459,42 +472,46 @@ def _cmd_status(args: argparse.Namespace, context: dict) -> int:
     return 0
 
 
-def _cmd_kill(args: argparse.Namespace, context: dict) -> int:
+def _control_envs(args: argparse.Namespace, env: str) -> tuple[str, ...]:
+    """Resolved env first; ``--all-envs`` adds the other control scope."""
+    if not getattr(args, "all_envs", False):
+        return (env,)
+    other = ENV_REAL if env == ENV_SIMULATE else ENV_SIMULATE
+    return (env, other)
+
+
+def _print_control(env: str, account: str, states: dict) -> None:
+    """Print the resolved scope plus every touched scope when broadened."""
     from core.wheel_runner import opaque_account_id
 
+    payload = {"env": env, "account": opaque_account_id(account), "control_state": states[env]}
+    if len(states) > 1:
+        payload["control_states"] = states
+    _print(payload)
+
+
+def _cmd_kill(args: argparse.Namespace, context: dict) -> int:
     scope = _account_scope(context)
     if scope is None:
         return 2
     env, account = scope
     ledger = _ledger(context)
-    # Trip only the resolved env/account. REAL and SIMULATE can use different
-    # account ids, so claiming both were halted would be false; the operator
-    # must run --kill with --realmoney and the REAL account id to halt REAL.
-    state = ledger.trip_kill_switch(env, account, str(args.kill))
-    _print(
-        {
-            "env": env,
-            "account": opaque_account_id(account),
-            "control_state": state,
-        }
-    )
+    # Trip only the resolved env/account by default. REAL and SIMULATE can use
+    # different account ids, so --all-envs broadens within this account id and
+    # still cannot claim another REAL account was halted.
+    states = {target: ledger.trip_kill_switch(target, account, str(args.kill)) for target in _control_envs(args, env)}
+    _print_control(env, account, states)
     return 0
 
 
 def _cmd_unkill(args: argparse.Namespace, context: dict) -> int:
-    from core.wheel_runner import opaque_account_id
-
     scope = _account_scope(context)
     if scope is None:
         return 2
     env, account = scope
-    _print(
-        {
-            "env": env,
-            "account": opaque_account_id(account),
-            "control_state": _ledger(context).clear_kill_switch(env, account),
-        }
-    )
+    ledger = _ledger(context)
+    states = {target: ledger.clear_kill_switch(target, account) for target in _control_envs(args, env)}
+    _print_control(env, account, states)
     return 0
 
 
@@ -601,6 +618,29 @@ def _restore_handlers(previous: dict) -> None:
 
 
 def _cmd_run(args: argparse.Namespace, context: dict) -> int:
+    """Run one locked cycle for ``--once``, or hand ``--loop`` to the daemon."""
+    if not args.once:
+        return _run_session(args, context)
+    lock = None
+    if context.get("lock_path"):
+        lock = InstanceLock(context["lock_path"], reclaim_stale=bool(getattr(args, "reclaim_stale_lock", False)))
+        try:
+            lock.acquire()
+        except RuntimeError as exc:
+            return _fail(str(exc), 1)
+    try:
+        return _run_session(args, context)
+    finally:
+        if lock is not None:
+            lock.release()
+
+
+def _run_exit_code(reports: list) -> int:
+    """Non-zero when any cycle failed, was killed, or halted on the breaker."""
+    return 1 if any(report.status in FAILURE_REPORT_STATUSES for report in reports) else 0
+
+
+def _run_session(args: argparse.Namespace, context: dict) -> int:
     try:
         broker = _broker(args, context)
     except ValueError as exc:
@@ -645,7 +685,7 @@ def _cmd_run(args: argparse.Namespace, context: dict) -> int:
             finally:
                 daemon.mark_stopped(report)
             _print(_redact_account(report.to_dict()))
-            return 0 if report.status != "error" else 1
+            return _run_exit_code([report])
         stop_event = threading.Event()
         previous = _install_stop_handlers(stop_event)
         try:
@@ -653,7 +693,7 @@ def _cmd_run(args: argparse.Namespace, context: dict) -> int:
         finally:
             _restore_handlers(previous)
         _print([_redact_account(report.to_dict()) for report in reports])
-        return 1 if any(report.status == "error" for report in reports) else 0
+        return _run_exit_code(reports)
     finally:
         close_refresher = getattr(refresh_provider, "_close", None)
         if callable(close_refresher):

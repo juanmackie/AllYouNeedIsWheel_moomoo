@@ -13,6 +13,11 @@ Design rules:
   order that the broker already settled.
 - The kill switch and consecutive-error counter persist per
   ``(env, account_id)`` so a restart cannot silently re-arm a tripped desk.
+- Every row records whether it came from a dry-run submission. Synthetic
+  dry-run orders never count against daily caps and are never reconciled or
+  cancelled as if the broker knew them.
+- ``read_only=True`` opens an existing ledger without creating files, running
+  schema DDL, or switching journal mode, so a read-only monitor volume works.
 """
 
 from __future__ import annotations
@@ -66,6 +71,7 @@ _ORDER_COLUMNS = (
     "trading_day",
     "created_at",
     "updated_at",
+    "dry_run",
 )
 
 _APPROVAL_COLUMNS = ("env", "account_id", "action_id", "revision", "max_contracts", "note", "approved_at")
@@ -94,7 +100,8 @@ _SCHEMA = (
         error TEXT,
         trading_day TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        dry_run INTEGER NOT NULL DEFAULT 0
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_execution_orders_scope_state ON execution_orders(env, account_id, state)",
@@ -218,13 +225,32 @@ class OrderRecord:
     trading_day: str
     created_at: str
     updated_at: str
+    dry_run: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
 def _row_to_order(row: sqlite3.Row) -> OrderRecord:
-    return OrderRecord(**{column: row[column] for column in _ORDER_COLUMNS})
+    keys = row.keys()
+    payload = {column: row[column] for column in _ORDER_COLUMNS if column in keys}
+    payload.setdefault("dry_run", False)
+    payload["dry_run"] = bool(payload["dry_run"])
+    return OrderRecord(**payload)
+
+
+def redact_intent_key(intent_key: str) -> str:
+    """Replace the raw account segment of an intent key with its opaque hash.
+
+    ``ENV|account|run|action|revision|leg`` keeps its shape, so an operator can
+    still correlate rows, but the broker account id never reaches output.
+    """
+    from core.wheel_runner import opaque_account_id
+
+    parts = str(intent_key or "").split("|")
+    if len(parts) >= 2:
+        parts[1] = opaque_account_id(parts[1])
+    return "|".join(parts)
 
 
 class ExecutionLedger:
@@ -233,10 +259,16 @@ class ExecutionLedger:
     Every call opens, uses, and closes its own connection so no file handle is
     held between calls (Windows-safe). WAL mode plus ``busy_timeout`` keeps
     concurrent readers and the single writer from failing on lock contention.
+    ``read_only=True`` instead opens an existing file with ``mode=ro`` and
+    refuses every write.
     """
 
-    def __init__(self, db_path: str | Path):
+    def __init__(self, db_path: str | Path, *, read_only: bool = False):
         self.db_path = Path(db_path)
+        self.read_only = bool(read_only)
+        self._dry_run_column: bool | None = None
+        if self.read_only:
+            return
         if self.db_path.parent != Path(""):
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
@@ -244,10 +276,18 @@ class ExecutionLedger:
     # ── connection helpers ────────────────────────────────────────────
     @contextmanager
     def _connect(self):
-        conn = sqlite3.connect(str(self.db_path), timeout=3.0, isolation_level=None)
+        if self.read_only:
+            conn = sqlite3.connect(
+                f"{self.db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=3.0, isolation_level=None
+            )
+        else:
+            conn = sqlite3.connect(str(self.db_path), timeout=3.0, isolation_level=None)
         try:
             conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL")
+            if self.read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA busy_timeout=3000")
             yield conn
         finally:
@@ -255,6 +295,8 @@ class ExecutionLedger:
 
     @contextmanager
     def _write(self):
+        if self.read_only:
+            raise RuntimeError(f"execution ledger {self.db_path} is read-only")
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
@@ -268,6 +310,21 @@ class ExecutionLedger:
         with self._write() as conn:
             for statement in _SCHEMA:
                 conn.execute(statement)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(execution_orders)")}
+            if "dry_run" not in columns:
+                conn.execute("ALTER TABLE execution_orders ADD COLUMN dry_run INTEGER NOT NULL DEFAULT 0")
+                # Older rows from the default dry-run mode carry synthetic ids;
+                # tag them once so reconciliation and caps stop treating them as live.
+                conn.execute("UPDATE execution_orders SET dry_run = 1 WHERE broker_order_id LIKE 'DRYRUN-%'")
+
+    def _has_dry_run_column(self) -> bool:
+        """Whether this ledger predates the dry-run tag (read-only monitor case)."""
+        if self._dry_run_column is None:
+            with self._connect() as conn:
+                self._dry_run_column = any(
+                    row["name"] == "dry_run" for row in conn.execute("PRAGMA table_info(execution_orders)")
+                )
+        return self._dry_run_column
 
     # ── order lifecycle ──────────────────────────────────────────────
     def reserve_intent(
@@ -287,6 +344,7 @@ class ExecutionLedger:
         limit_price: float,
         notional: float,
         trading_day: str,
+        dry_run: bool = False,
     ) -> tuple[OrderRecord, bool]:
         """Reserve one order leg exactly once.
 
@@ -337,6 +395,7 @@ class ExecutionLedger:
             trading_day=trading_day,
             created_at=now,
             updated_at=now,
+            dry_run=bool(dry_run),
         )
         values = tuple(getattr(reserved, column) for column in _ORDER_COLUMNS)
         placeholders = ", ".join("?" for _ in values)
@@ -426,14 +485,16 @@ class ExecutionLedger:
             ).fetchone()
         return None if row is None else _row_to_order(row)
 
-    def list_active_orders(self, env: str, account_id: str) -> list[OrderRecord]:
+    def list_active_orders(self, env: str, account_id: str, *, include_dry_run: bool = True) -> list[OrderRecord]:
+        """Active rows for one scope; ``include_dry_run=False`` skips synthetic ones."""
         env = _normalize_env(env)
         placeholders = ", ".join("?" for _ in ACTIVE_STATES)
+        dry_filter = "" if include_dry_run or not self._has_dry_run_column() else " AND dry_run = 0"
         with self._connect() as conn:
             rows = conn.execute(
                 f"""
                 SELECT * FROM execution_orders
-                 WHERE env = ? AND account_id = ? AND state IN ({placeholders})
+                 WHERE env = ? AND account_id = ? AND state IN ({placeholders}){dry_filter}
                  ORDER BY created_at, rowid
                 """,
                 (env, account_id, *ACTIVE_STATES),
@@ -459,16 +520,18 @@ class ExecutionLedger:
         """Count and notional of orders that reached the broker on a day.
 
         Rejected and never-submitted rows are excluded, so a rejected intent
-        does not consume the day's budget.
+        does not consume the day's budget. Dry-run rows are synthetic broker
+        results and never consume it either.
         """
         env = _normalize_env(env)
         placeholders = ", ".join("?" for _ in UNCOUNTED_STATES)
+        dry_filter = " AND dry_run = 0" if self._has_dry_run_column() else ""
         with self._connect() as conn:
             row = conn.execute(
                 f"""
                 SELECT COUNT(*) AS order_count, COALESCE(SUM(notional), 0.0) AS notional
                   FROM execution_orders
-                 WHERE env = ? AND account_id = ? AND trading_day = ?
+                 WHERE env = ? AND account_id = ? AND trading_day = ?{dry_filter}
                    AND state NOT IN ({placeholders})
                 """,
                 (env, account_id, trading_day, *UNCOUNTED_STATES),

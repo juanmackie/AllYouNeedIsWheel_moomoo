@@ -109,6 +109,8 @@ class FakeBroker:
         if self.reject:
             return OrderSubmitResult(ok=False, order_id=None, status="REJECTED", error="rejected by test")
         self._sequence += 1
+        if self.dry_run:
+            return OrderSubmitResult(ok=True, order_id=f"DRYRUN-{self._sequence}", status="WORKING", dry_run=True)
         order_id = f"ord-{self._sequence}"
         order = BrokerOrder(
             order_id=order_id,
@@ -701,6 +703,24 @@ def test_dry_run_broker_results_are_flagged_as_dry_run(ledger):
 
     assert report.outcomes[0].status == "submitted"
     assert report.outcomes[0].dry_run is True
+
+
+def test_dry_run_rows_are_tagged_and_never_reconciled_or_cancelled(ledger):
+    dry = FakeBroker(dry_run=True)
+    executor, view = close_setup(dry, ledger)
+    assert run(executor, view).submitted == 1
+
+    stored = records(ledger)[0]
+    assert stored.dry_run is True and stored.state == "WORKING"
+    assert (stored.broker_order_id or "").startswith("DRYRUN-")
+
+    reconciled, killed = executor.reconcile_orders()
+    assert (reconciled, killed) == (0, False)
+    assert ledger.get_control_state(ENV, ACCOUNT)["killed"] is False
+    assert ledger.daily_stats(ENV, ACCOUNT, DAY_ET.strftime("%Y-%m-%d")) == {"order_count": 0, "notional": 0.0}
+
+    executor._cancel_ledger_orders()
+    assert dry.cancelled == []
 
 
 # --------------------------------------------------------------------------- #

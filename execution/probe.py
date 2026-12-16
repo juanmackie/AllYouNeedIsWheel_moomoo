@@ -5,9 +5,13 @@ create, read, modify, and cancel an order -- and can it place a multi-leg
 (combo) order -- through :class:`execution.broker.MoomooExecutionBroker`?
 
 The probe is hard-wired to ``env="SIMULATE"``; there is no flag that reaches a
-REAL account. Every submitted order is cancelled in a ``finally`` block, with
-``cancel_all_orders`` as fallback. All SDK access goes through the broker: this
-module never imports ``moomoo`` and never calls an SDK member directly.
+REAL account. Every submitted order is cancelled in a ``finally`` block. The
+probe never falls back to ``cancel_all_orders`` (that would cancel unrelated
+operator orders): a failed cancel is recorded, and if the order filled, a
+targeted opposite-side closing order on the same contract and quantity is
+submitted and recorded as a separate check. All SDK access goes through the
+broker: this module never imports ``moomoo`` and never calls an SDK member
+directly.
 
 Usage::
 
@@ -19,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from dataclasses import replace
 from typing import Any, Sequence
 
 from core.wheel_runner import opaque_account_id
@@ -51,15 +56,33 @@ def _order_detail(order: Any) -> str:
     return f"status={order.status} raw_status={order.raw_status} qty={order.qty} filled={order.filled_qty}"
 
 
+def _closing_request(request: OrderRequest | ComboOrderRequest, filled: int) -> OrderRequest | ComboOrderRequest:
+    """Opposite-side order that closes a filled probe order.
+
+    A combo close reverses every leg and negates the net price, so the package
+    returns the original probe's credit or debit. A single-leg close flips the
+    side and keeps the $0.01 probe limit.
+    """
+    if isinstance(request, ComboOrderRequest):
+        legs = tuple(
+            ComboLeg(leg.contract_code, "BUY" if leg.side == "SELL" else "SELL", leg.qty) for leg in request.legs
+        )
+        return ComboOrderRequest(
+            legs=legs, net_limit_price=-float(request.net_limit_price), qty=filled, remark=PROBE_REMARK
+        )
+    return replace(request, side="SELL" if request.side == "BUY" else "BUY", qty=filled, remark=PROBE_REMARK)
+
+
 def _cancel_test_order(
     broker: Any,
     order_id: str | None,
     checks: dict[str, dict[str, Any]],
     *,
     check_name: str = "cancel_order",
+    close_request: OrderRequest | ComboOrderRequest | None = None,
 ) -> None:
-    """Cancel ``order_id``; fall back to cancel-all so no probe order survives."""
-    detail = ""
+    """Cancel only the probe's own order; close it if it filled; never cancel all."""
+    detail = "no order id to cancel"
     ok = False
     if order_id:
         try:
@@ -69,28 +92,40 @@ def _cancel_test_order(
         except Exception as exc:
             detail = f"cancel_limit_order error: {exc}"
     if not ok:
+        order = None
         try:
-            fallback = broker.cancel_all_orders()
-            ok = bool(fallback.ok)
-            detail = f"{detail}; fallback cancel_all_orders: {_submit_detail(fallback)}"
+            order = broker.get_order(order_id) if order_id else None
         except Exception as exc:
-            detail = f"{detail}; fallback cancel_all_orders error: {exc}"
+            detail = f"{detail}; get_order after cancel failure: {exc}"
+        filled = int(getattr(order, "filled_qty", 0) or 0)
+        if order is not None:
+            detail = f"{detail}; order status={getattr(order, 'status', '')} filled={filled}"
+        if filled > 0 and close_request is not None:
+            closing = _closing_request(close_request, filled)
+            try:
+                if isinstance(closing, ComboOrderRequest):
+                    closed = broker.place_combo_limit_order(closing)
+                else:
+                    closed = broker.place_limit_order(closing)
+                _record(checks, f"{check_name}_close", closed.ok, _submit_detail(closed))
+            except Exception as exc:
+                _record(checks, f"{check_name}_close", False, exc)
+        detail = f"{detail}; not retried with cancel-all (it would cancel unrelated orders)"
     _record(checks, check_name, ok, detail)
 
 
 def _probe_limit_order(broker: Any, sample_option_code: str, checks: dict[str, dict[str, Any]]) -> None:
     order_id: str | None = None
+    request = OrderRequest(
+        contract_code=sample_option_code,
+        side="BUY",
+        qty=1,
+        limit_price=PROBE_LIMIT_PRICE,
+        remark=PROBE_REMARK,
+    )
     placed = False
     try:
-        submit = broker.place_limit_order(
-            OrderRequest(
-                contract_code=sample_option_code,
-                side="BUY",
-                qty=1,
-                limit_price=PROBE_LIMIT_PRICE,
-                remark=PROBE_REMARK,
-            )
-        )
+        submit = broker.place_limit_order(request)
         placed = bool(submit.ok)
         _record(checks, "place_limit_order", submit.ok, _submit_detail(submit))
         if not placed:
@@ -110,7 +145,7 @@ def _probe_limit_order(broker: Any, sample_option_code: str, checks: dict[str, d
         _record(checks, "place_limit_order", False, exc)
     finally:
         if placed:
-            _cancel_test_order(broker, order_id, checks, check_name="cancel_order")
+            _cancel_test_order(broker, order_id, checks, check_name="cancel_order", close_request=request)
 
 
 def _coerce_legs(raw_legs: Sequence[Any]) -> tuple[ComboLeg, ...]:
@@ -126,6 +161,7 @@ def _coerce_legs(raw_legs: Sequence[Any]) -> tuple[ComboLeg, ...]:
 
 def _probe_combo_order(broker: Any, combo_legs: Sequence[Any], checks: dict[str, dict[str, Any]]) -> None:
     order_id: str | None = None
+    request: ComboOrderRequest | None = None
     placed = False
     try:
         request = ComboOrderRequest(
@@ -142,7 +178,7 @@ def _probe_combo_order(broker: Any, combo_legs: Sequence[Any], checks: dict[str,
         _record(checks, "combo_order", False, exc)
     finally:
         if placed:
-            _cancel_test_order(broker, order_id, checks, check_name="cancel_combo_order")
+            _cancel_test_order(broker, order_id, checks, check_name="cancel_combo_order", close_request=request)
 
 
 def _recommendations(checks: dict[str, dict[str, Any]]) -> list[str]:

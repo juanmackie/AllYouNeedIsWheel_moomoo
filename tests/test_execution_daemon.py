@@ -755,6 +755,8 @@ def test_once_dry_run_executes_the_engine_and_records_the_intent(tmp_path, capsy
     recorded = ExecutionLedger(tmp_path / "once.db").list_recent_orders(ENV, ACCOUNT, limit=10)
     assert [row.contract_code for row in recorded] == ["US.AAPL261120P150000"]
     assert recorded[0].state == "WORKING"
+    assert recorded[0].dry_run is True
+    assert not (tmp_path / "once.db.daemon.lock").exists()
     assert once_environment.quote_calls and once_environment.portfolio_calls >= 1
 
 
@@ -782,6 +784,36 @@ def test_once_outside_rth_skips_without_submitting(tmp_path, capsys, monkeypatch
     report = json.loads(captured.out)
     assert report["status"] == "skipped" and report["submitted"] == 0
     assert FakeExecutionBroker.instances[0].submitted == []
+
+
+def test_once_refuses_when_the_single_instance_lock_is_held(tmp_path, capsys, once_environment):
+    lock_path = tmp_path / "once.db.daemon.lock"
+    holder = InstanceLock(lock_path).acquire()
+    try:
+        code, captured = run_once(tmp_path, capsys)
+        assert code != 0
+        assert "lock" in captured.err
+        assert FakeExecutionBroker.instances == []
+    finally:
+        holder.release()
+    assert not lock_path.exists()
+
+
+def test_once_killed_by_the_kill_switch_exits_non_zero(tmp_path, capsys, once_environment):
+    ExecutionLedger(tmp_path / "once.db").trip_kill_switch(ENV, ACCOUNT, "manual stop")
+    code, captured = run_once(tmp_path, capsys)
+    assert code == 1
+    report = json.loads(captured.out)
+    assert report["status"] == "killed"
+    assert FakeExecutionBroker.instances[0].submitted == []
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [("completed", 0), ("skipped", 0), ("error", 1), ("killed", 1), ("halted", 1)],
+)
+def test_run_exit_codes_treat_killed_and_halted_as_failures(status, expected):
+    assert run_execution._run_exit_code([CycleReport(status=status, reason="x")]) == expected
 
 
 # --------------------------------------------------------------------------- #
@@ -974,6 +1006,7 @@ def test_kill_trips_only_the_resolved_scope_and_resolve_order_clears_unknown(tmp
     assert code == 0
     assert payload["env"] == ENV
     assert payload["control_state"]["killed"] is True
+    assert "control_states" not in payload
     assert ACCOUNT not in json.dumps(payload)
 
     ledger = ExecutionLedger(ledger_path)
@@ -1001,6 +1034,63 @@ def test_kill_trips_only_the_resolved_scope_and_resolve_order_clears_unknown(tmp
     assert resolved["order"]["state"] == "CANCELLED"
     assert resolved["order"]["account_id"] != ACCOUNT
     assert ledger.get_order(order.intent_key).state == "CANCELLED"
+
+
+def test_kill_all_envs_trips_both_scopes_and_reports_them(tmp_path, capsys):
+    ledger_path = tmp_path / "cli.db"
+    code, payload, _ = cli(tmp_path, capsys, "--kill", "emergency", "--all-envs")
+    assert code == 0
+    assert payload["env"] == ENV and payload["control_state"]["killed"] is True
+    assert set(payload["control_states"]) == {"SIMULATE", "REAL"}
+    assert all(state["killed"] for state in payload["control_states"].values())
+    assert ACCOUNT not in json.dumps(payload)
+
+    ledger = ExecutionLedger(ledger_path)
+    assert ledger.get_control_state("SIMULATE", ACCOUNT)["killed"] is True
+    assert ledger.get_control_state("REAL", ACCOUNT)["killed"] is True
+
+
+def test_unkill_all_envs_clears_both_scopes(tmp_path, capsys):
+    cli(tmp_path, capsys, "--kill", "emergency", "--all-envs")
+    code, payload, _ = cli(tmp_path, capsys, "--unkill", "--all-envs")
+    assert code == 0
+    assert payload["control_state"]["killed"] is False
+    assert all(state["killed"] is False for state in payload["control_states"].values())
+
+    ledger = ExecutionLedger(tmp_path / "cli.db")
+    assert ledger.get_control_state("SIMULATE", ACCOUNT)["killed"] is False
+    assert ledger.get_control_state("REAL", ACCOUNT)["killed"] is False
+
+
+def test_all_envs_without_kill_or_unkill_is_refused(tmp_path, capsys):
+    code, payload, captured = cli(tmp_path, capsys, "--status", "--all-envs")
+    assert code == 2 and payload is None
+    assert "--all-envs" in captured.err
+    assert not (tmp_path / "cli.db").exists()
+
+
+def test_status_redacts_the_account_inside_intent_keys(tmp_path, capsys):
+    ledger = ExecutionLedger(tmp_path / "cli.db")
+    ledger.reserve_intent(
+        env=ENV,
+        account_id=ACCOUNT,
+        run_id="run-1",
+        action_id="act-1",
+        revision=REVISION,
+        verdict="CLOSE",
+        ticker="AAPL",
+        contract_code="US.AAPL261120P150000",
+        side="BUY",
+        qty=1,
+        limit_price=0.5,
+        notional=50.0,
+        trading_day="2026-10-26",
+    )
+    code, payload, _ = cli(tmp_path, capsys, "--status")
+    assert code == 0
+    assert ACCOUNT not in json.dumps(payload)
+    intent_key = payload["recent_orders"][0]["intent_key"]
+    assert intent_key.startswith("SIMULATE|") and intent_key.endswith("|run-1|act-1|rev-1|single")
 
 
 def test_default_ledger_and_db_paths_are_anchored_to_repo_root(monkeypatch, tmp_path):
