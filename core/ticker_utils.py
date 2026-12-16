@@ -52,11 +52,11 @@ def format_symbol(symbol):
     A known exchange prefix is kept. Class-share dots (``BRK.B``) are not an
     exchange prefix, so they still get the US prefix.
     """
-    text = str(symbol or "").replace("-", ".")
+    text = str(symbol or "")
     head = text.split(".", 1)[0].upper()
     if head in _EXCHANGE_PREFIXES:
         return text
-    return f"US.{text}"
+    return f"US.{text.replace('-', '.')}"
 
 
 def canonical_underlying(ticker):
