@@ -343,7 +343,7 @@ class StubWatchlistManager:
     def get_watchlist_sources(self):
         return {"moomoo": self.get_effective_watchlist(), "app": [], "config": []}
 
-    def get_effective_watchlist_with_origins(self):
+    def get_effective_watchlist_with_origins(self, growth_mode_config=None, portfolio_context=None, sources=None):
         return [{"ticker": ticker, "origins": ["moomoo"], "scanned": True} for ticker in self.get_effective_watchlist()]
 
 
