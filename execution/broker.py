@@ -82,7 +82,7 @@ _STATUS_MAP: dict[str, str] = {
     "TIMEOUT": STATUS_REJECTED,
 }
 _OPTION_TYPE_MAP = {"C": "C", "CALL": "C", "P": "P", "PUT": "P"}
-_TICKER_RE = re.compile(r"^[A-Za-z][A-Za-z.]*$")
+_TICKER_RE = re.compile(r"^[A-Za-z][A-Za-z.\-]*$")
 _MAX_STRIKE_CENTS = 10**8
 
 
@@ -91,6 +91,8 @@ def format_us_option_code(ticker: str, option_type: str, expiration: str, strike
     raw_ticker = str(ticker or "").strip()
     if raw_ticker[:3].upper() == "US.":
         raw_ticker = raw_ticker[3:]
+    # Internal class-share spelling is BRK-B; the broker spells it BRK.B.
+    raw_ticker = raw_ticker.replace("-", ".")
     if not _TICKER_RE.match(raw_ticker):
         raise ValueError(f"invalid ticker {ticker!r}: expected letters and dots only")
 

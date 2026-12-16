@@ -8,6 +8,7 @@ from datetime import date
 import pytest
 
 from tools.verify_returns import (
+    build_report,
     capital_flow_amount,
     classify_code,
     compare_fills,
@@ -121,6 +122,8 @@ def test_modified_dietz_with_mid_window_deposit_is_below_plain_nav_change():
     [
         ("US.SOXL261030P126000", ("OPT", "SOXL")),
         ("US.AAPL", ("STK", "AAPL")),
+        ("US.BRK.B260102C00100000", ("OPT", "BRK.B")),
+        ("US.BRK.B", ("STK", "BRK.B")),
     ],
 )
 def test_broker_code_maps_to_security_type_and_underlying(code, expected):
@@ -192,6 +195,70 @@ def test_history_windows_span_at_most_ninety_days_and_overlap_by_one_day():
 )
 def test_capital_flow_sign_comes_from_direction_not_amount_sign(direction, amount, expected):
     assert capital_flow_amount(direction, amount) == expected
+
+
+def test_unknown_positions_make_every_independent_net_unknown():
+    deals = [_deal("D1", "O1", "SELL", 1.0, 2.00)]
+
+    result = independent_pnl(deals, fee_by_order={"O1": 0.65}, positions=None)
+    row = result["by_underlying"]["SOXL"]
+
+    assert row["option_mark"] == 0.0
+    assert row["net"] is None
+    assert any("positions unavailable" in problem for problem in result["problems"])
+
+
+def _report_inputs(portfolio):
+    return {
+        "env": "SIMULATE",
+        "app_payload": {"underlyings": [], "totals": {"net_pnl": 0.0, "unreconciled_count": 0}},
+        "stored_fills": [],
+        "stored_snapshots": [],
+        "deal_pull": {
+            "raw": [
+                {
+                    "deal_id": "D1",
+                    "order_id": "O1",
+                    "code": "US.SOXL261030P126000",
+                    "status": "OK",
+                    "qty": 1,
+                    "price": 2.0,
+                    "trd_side": "SELL",
+                    "create_time": "2026-10-01 10:00:00",
+                }
+            ],
+            "windows": [],
+            "failed_windows": [],
+        },
+        "fee_pull": {"fee_by_order": {"O1": 0.65}, "failed_batches": 0, "queried": 1},
+        "portfolio": portfolio,
+        "cash_pull": {"rows": [], "queried": 0, "failed_dates": []},
+        "spy_rows": None,
+    }
+
+
+def test_build_report_uses_live_marks_when_no_snapshot_is_stored():
+    portfolio = {
+        "account_value": 25000.0,
+        "positions": {
+            "US.SOXL261030P126000": {"shares": -1, "market_price": 1.5, "market_value": -150.0},
+        },
+    }
+
+    report = build_report(**_report_inputs(portfolio))
+    row = report["pnl"]["independent_by_underlying"]["SOXL"]
+
+    assert "error" in report["positions"]
+    assert row["option_mark"] == -150.0
+    assert row["net"] == pytest.approx(49.35)
+
+
+def test_build_report_without_enumerable_positions_reports_unknown_net():
+    report = build_report(**_report_inputs({"account_value": 25000.0}))
+    row = report["pnl"]["independent_by_underlying"]["SOXL"]
+
+    assert row["net"] is None
+    assert any("positions unavailable" in problem for problem in report["pnl"]["independent_problems"])
 
 
 def test_same_scope_totals_exclude_partial_history_and_unreconciled_rows():

@@ -12,7 +12,7 @@ from datetime import datetime
 from math import isfinite
 
 from core.outcome_attribution import broker_price_to_contract_credit
-from core.ticker_utils import earnings_underlying_ticker, parse_moomoo_symbol
+from core.ticker_utils import canonical_underlying, earnings_underlying_ticker, parse_moomoo_symbol
 from core.utils import parse_position_qty
 
 
@@ -30,6 +30,10 @@ def _finite(value):
 
 def _fill_ticker(fill):
     return str(fill.get("ticker", "") or "").strip().upper()
+
+
+def _open_leg_key(leg):
+    return (canonical_underlying(leg["ticker"]), leg["expiration"], leg["option_type"], leg["strike"])
 
 
 def _parse_timestamp(value):
@@ -182,9 +186,11 @@ def build_campaign(
     """
     position = dict(position or {})
     ticker = parse_moomoo_symbol(str(position.get("symbol", "") or ""))
+    ticker_key = canonical_underlying(ticker)
     shares = parse_position_qty(position.get("position", position.get("shares", 0)) or 0)
     broker_avg_cost = _finite(position.get("avg_cost"))
-    relevant = [dict(f) for f in (fills or []) if isinstance(f, dict) and _fill_ticker(f) == ticker]
+    relevant = [dict(f) for f in (fills or []) if isinstance(f, dict)]
+    relevant = [f for f in relevant if canonical_underlying(_fill_ticker(f)) == ticker_key]
     stock_fills = [f for f in relevant if str(f.get("security_type", "") or "").upper() == "STK"]
     stock_balance = sum(
         (1 if str(f.get("side", "") or "").upper() == "BUY" else -1) * abs(_finite(f.get("qty")) or 0.0)
@@ -230,7 +236,7 @@ def build_campaign(
             if not isinstance(option, dict) or str(option.get("security_type", "") or "").upper() != "OPT":
                 continue
             underlying = earnings_underlying_ticker(str(option.get("symbol", "") or "")).upper()
-            if underlying != str(ticker or "").upper():
+            if canonical_underlying(underlying) != ticker_key:
                 continue  # short options on other underlyings belong to other holdings
             try:
                 qty = abs(parse_position_qty(option.get("position", option.get("shares", 0)) or 0))
@@ -240,25 +246,23 @@ def build_campaign(
                 continue
             expected_open[
                 (
-                    underlying,
+                    canonical_underlying(underlying),
                     str(option.get("expiration", "") or ""),
                     str(option.get("option_type", "") or "").upper(),
                     _finite(option.get("strike")),
                 )
             ] += qty
-        recorded_open = {
-            (leg["ticker"], leg["expiration"], leg["option_type"], leg["strike"]): leg["contracts"] for leg in open_legs
-        }
+        recorded_open = {_open_leg_key(leg): leg["contracts"] for leg in open_legs}
         if any(recorded_open.get(key, 0) + 1e-6 < qty for key, qty in expected_open.items()):
             reasons.append("open_short_leg_missing_from_ledger")
         if not expected_open and open_legs and not capability_measured:
             reasons.append("unverified_expired_or_assigned_short_legs")
-    if broker_avg_cost is None:
+    if broker_avg_cost is None or broker_avg_cost <= 0:
         reasons.append("broker_average_cost_unavailable")
     if shares <= 0:
         reasons.append("no_positive_shares_held")
 
-    usable = not reasons and broker_avg_cost is not None and shares > 0
+    usable = not reasons and broker_avg_cost > 0 and shares > 0
     adjusted_basis = round(broker_avg_cost - net_premium / shares, 4) if usable else broker_avg_cost
     source = "premium_adjusted" if usable else "moomoo_avg_cost"
     # Complete requires both an explained stock lot and its paired assigned-put
@@ -286,7 +290,7 @@ def build_campaign(
         sum(
             qty
             for (symbol, _expiration, option_type, _strike), qty in expected_open.items()
-            if symbol == ticker and option_type.startswith("CALL")
+            if symbol == ticker_key and option_type.startswith("CALL")
         )
         if open_option_positions is not None
         else 0

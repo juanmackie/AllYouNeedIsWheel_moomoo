@@ -94,17 +94,35 @@ def _normalize_security_firm(value, default_firm=SecurityFirm.FUTUSECURITIES):
     return default_firm
 
 
+_EXCHANGE_PREFIXES = frozenset({"US", "HK", "SZ", "SH", "SS", "SG", "JP", "UK", "DE", "FR", "IT", "CA", "AU", "NZ"})
+
+
+def _strip_exchange_prefix(code):
+    """Drop a known leading exchange prefix, keeping class-share dots.
+
+    ``US.BRK.B260102C00100000`` -> ``BRK.B260102C00100000``;
+    ``BRK.B`` stays ``BRK.B`` because ``BRK`` is not an exchange.
+    """
+    text = str(code or "").strip()
+    head, sep, rest = text.partition(".")
+    if sep and head.upper() in _EXCHANGE_PREFIXES:
+        return rest
+    return text
+
+
 def infer_security_type_from_code(code):
     if not code:
         return ""
 
     normalized = str(code).strip()
-    option_pattern = r"^[A-Z]{2}\.[A-Z]+\d{6}[CP]\d+$"
-    if re.match(option_pattern, normalized):
+    if not re.match(r"^[A-Z]{2}\.", normalized):
+        return ""
+
+    root = _strip_exchange_prefix(normalized)
+    if re.match(r"^[A-Z]+(?:\.[A-Z]+)*\d{6}[CP]\d+$", root):
         return "OPT"
 
-    stock_pattern = r"^[A-Z]{2}\.[A-Z]+$"
-    if re.match(stock_pattern, normalized):
+    if re.match(r"^[A-Z]+(?:\.[A-Z]+)*$", root):
         return "STK"
 
     return ""
@@ -114,9 +132,8 @@ def parse_option_code_metadata(code):
     if not code:
         return None
 
-    normalized = str(code).strip()
-    suffix = normalized.split(".", 1)[1] if "." in normalized else normalized
-    match = re.match(r"^(?P<underlying>[A-Z]+)(?P<expiry>\d{6})(?P<right>[CP])(?P<strike>\d+)$", suffix)
+    suffix = _strip_exchange_prefix(code)
+    match = re.match(r"^(?P<underlying>[A-Z]+(?:\.[A-Z]+)*)(?P<expiry>\d{6})(?P<right>[CP])(?P<strike>\d+)$", suffix)
     if not match:
         return None
 

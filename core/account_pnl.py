@@ -36,7 +36,7 @@ from datetime import date, timedelta
 from core.outcome_attribution import CONTRACT_MULTIPLIER, is_capital_movement_cash_flow
 from core.utils import safe_float
 
-_OPTION_UNDERLYING_RE = re.compile(r"^([A-Z]+)\d{6}[CP]\d+$")
+_OPTION_UNDERLYING_RE = re.compile(r"^([A-Z]+(?:\.[A-Z]+)*)\d{6}[CP]\d+$")
 _SIDE_CASH_SIGN = {"SELL": 1, "BUY": -1}
 _TOLERANCE = 1e-9
 _VERIFY_LAG_DAYS = 4

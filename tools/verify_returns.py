@@ -51,7 +51,7 @@ MARKET_TZ = ZoneInfo("America/New_York")
 MARKET_OPEN = time(9, 30)
 MARKET_CLOSE = time(16, 0)
 
-_OPTION_CODE_RE = re.compile(r"^([A-Z]+)\d{6}[CP]\d+$")
+_OPTION_CODE_RE = re.compile(r"^([A-Z]+(?:\.[A-Z]+)*)\d{6}[CP]\d+$")
 _STOCK_SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9.\-]*$")
 _OUT_DIRECTIONS = frozenset({"OUT", "WITHDRAW", "WITHDRAWAL", "DEBIT"})
 _IN_DIRECTIONS = frozenset({"IN", "DEPOSIT", "CREDIT"})
@@ -259,11 +259,15 @@ def independent_pnl(deals: list[dict], fee_by_order: dict[str, float], positions
 
     ``positions`` items need ``kind``, ``underlying``, ``shares``,
     ``market_price`` and ``market_value``. A missing fee or mark makes that
-    underlying's net None (unknown).
+    underlying's net None (unknown). ``positions=None`` means the broker book
+    could not be read: open-position marks are unknown, so every net is None.
     """
     rows: dict[str, dict] = {}
     order_underlyings: dict[str, set[str]] = {}
     problems: list[str] = []
+    positions_unknown = positions is None
+    if positions_unknown:
+        problems.append("broker positions unavailable; open-position marks are unknown")
 
     def row_for(underlying: str) -> dict:
         return rows.setdefault(underlying, _new_underlying_row())
@@ -287,7 +291,7 @@ def independent_pnl(deals: list[dict], fee_by_order: dict[str, float], positions
             continue
         row["fees"] += float(fee_by_order[order_id])
 
-    for position in positions:
+    for position in positions or []:
         row = row_for(position["underlying"])
         value = position.get("market_value")
         if value is None:
@@ -307,7 +311,7 @@ def independent_pnl(deals: list[dict], fee_by_order: dict[str, float], positions
     for underlying, row in sorted(rows.items()):
         option_pnl = row["option_cash"] + row["option_mark"]
         share_pnl = row["share_cash"] + row["share_mark"]
-        unknown = row["unknown_mark"] or bool(row["fee_missing_orders"])
+        unknown = positions_unknown or row["unknown_mark"] or bool(row["fee_missing_orders"])
         result[underlying] = {
             "option_cash": round(row["option_cash"], 2),
             "share_cash": round(row["share_cash"], 2),
@@ -784,15 +788,17 @@ def build_report(
         "fees": fee_check,
     }
 
-    # Positions and NAV use the latest stored snapshot.
+    # Positions and NAV use the latest stored snapshot; marks always use the live book.
     latest = max(stored_snapshots, key=lambda s: parse_stamp(s["captured_at"])) if stored_snapshots else None
-    if latest is not None and portfolio is not None:
+    broker_positions = None
+    if portfolio is not None and portfolio.get("positions") is not None:
         broker_positions = []
-        for code, pos in (portfolio.get("positions") or {}).items():
+        unclassified = []
+        for code, pos in portfolio["positions"].items():
             try:
                 kind, underlying = classify_code(code)
             except ValueError:
-                report.setdefault("unclassified_broker_codes", []).append(normalize_symbol(code))
+                unclassified.append(normalize_symbol(code))
                 continue
             broker_positions.append(
                 {
@@ -804,6 +810,10 @@ def build_report(
                     "market_value": pos.get("market_value"),
                 }
             )
+        if unclassified:
+            report.setdefault("unclassified_broker_codes", []).extend(unclassified)
+            broker_positions = None  # an unclassified holding means the marks are incomplete
+    if latest is not None and broker_positions is not None:
         report["positions"] = compare_positions(broker_positions, latest["positions"])
         report["positions"]["snapshot_captured_at"] = latest["captured_at"]
         report["positions"]["us_sessions_since_snapshot"] = us_sessions_between(
@@ -814,8 +824,7 @@ def build_report(
         )
         report["positions"]["snapshot_position_count"] = len(latest["positions"])
     else:
-        broker_positions = []
-        report["positions"] = {"error": "no stored snapshot or broker portfolio read"}
+        report["positions"] = {"error": "no stored snapshot or complete broker positions"}
 
     if portfolio is not None:
         indep = independent_pnl(deals, fee_pull["fee_by_order"], broker_positions)

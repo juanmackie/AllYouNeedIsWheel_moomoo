@@ -122,7 +122,9 @@ def quote_is_stale(
         as_of_utc = datetime.now(timezone.utc)
     # Normalize the reference instant to NY for an apples-to-apples comparison.
     as_of_ny = as_of_utc.astimezone(NY_TZ)
-    return (as_of_ny - parsed).total_seconds() > max_age_sec
+    age = (as_of_ny - parsed).total_seconds()
+    # A future timestamp is clock skew, not freshness (matches fresh_quote_map).
+    return age < 0 or age > max_age_sec
 
 
 def classify_event_tier(earnings_info: dict | None, dte: float, security_type: str = "stock") -> str:

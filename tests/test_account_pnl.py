@@ -90,6 +90,19 @@ class TestOpenShortPutAtMark(unittest.TestCase):
         self.assertEqual(row["net_pnl"], -1963.56)
         self.assertEqual(row["open_contracts"], 1)
 
+    def test_open_short_option_without_a_broker_mark_is_unreconciled_not_zero(self):
+        fills = [
+            _fill("BBB", "OPT", "SELL", 1, 9.10, fees=0.56, option_type="PUT", strike=126.0, expiration="20261218"),
+        ]
+        positions = [_opt("BBB261218P126000", -1, None, "PUT", 126.0, "20261218", "BBB")]
+
+        payload = build_account_pnl(fills, positions, positions_as_of=AS_OF)
+        row = _row(payload, "BBB")
+
+        self.assertEqual(row["status"], "unreconciled")
+        self.assertIsNone(row["net_pnl"])
+        self.assertIn("broker option lacks a market price", row["notes"])
+
 
 class TestExpiredShortPut(unittest.TestCase):
     def test_expired_worthless_put_keeps_premium_and_has_no_mark(self):

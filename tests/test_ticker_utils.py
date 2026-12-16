@@ -4,7 +4,7 @@ Tests for core/ticker_utils.py — canonical_underlying helper
 
 import unittest
 
-from core.ticker_utils import canonical_underlying, earnings_underlying_ticker
+from core.ticker_utils import canonical_underlying, earnings_underlying_ticker, format_symbol
 
 
 class TestCanonicalUnderlying(unittest.TestCase):
@@ -66,6 +66,22 @@ class TestCanonicalUnderlying(unittest.TestCase):
 
     def test_earnings_underlying_trims_whitespace(self):
         self.assertEqual(earnings_underlying_ticker("  US.AAPL  "), "AAPL")
+
+
+class TestFormatSymbol(unittest.TestCase):
+    """format_symbol adds US. unless a known exchange prefix is already present."""
+
+    def test_bare_ticker_gets_us_prefix(self):
+        self.assertEqual(format_symbol("AAPL"), "US.AAPL")
+
+    def test_existing_exchange_prefix_is_kept(self):
+        self.assertEqual(format_symbol("US.AAPL"), "US.AAPL")
+        self.assertEqual(format_symbol("HK.0700"), "HK.0700")
+
+    def test_class_share_dot_is_not_an_exchange_prefix(self):
+        self.assertEqual(format_symbol("BRK.B"), "US.BRK.B")
+        self.assertEqual(format_symbol("BRK-B"), "US.BRK.B")
+        self.assertEqual(format_symbol("US.BRK.B"), "US.BRK.B")
 
 
 if __name__ == "__main__":

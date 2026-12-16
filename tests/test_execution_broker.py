@@ -186,6 +186,7 @@ def order(  # noqa: PLR0913 - test fixture builder
         (("AAPL", "PUT", "2026-09-18", 150.0), "US.AAPL260918P150000"),
         (("US.SPY", "C", "20261218", 550.5), "US.SPY261218C550500"),
         (("brk.b", "call", "2026-01-02", 1), "US.BRK.B260102C1000"),
+        (("BRK-B", "call", "2026-01-02", 1), "US.BRK.B260102C1000"),
     ],
 )
 def test_format_us_option_code_valid(args, expected):

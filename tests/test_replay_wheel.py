@@ -20,7 +20,7 @@ def signal(kind="PUT", strike=50, expiration="2026-10-09", **extra):
         "expiration": expiration,
         "bid": 1.0,
         "ask": 1.2,
-        "price_source": "moomoo",
+        "price_source": "broker",
         **extra,
     }
 
@@ -180,6 +180,30 @@ def test_incomplete_or_invalid_quote_evidence_is_counted(field, value, reason):
     result = run([snapshot("2026-10-05", [signal(**{field: value})])])
     assert result["paths"] == []
     assert result["skipped_signals"] == {reason: 1}
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("price_source", "moomoo"),
+        ("price_source", "Broker"),
+        ("chain_source", "moomoo"),
+        ("chain_source", "persisted-broker"),
+    ],
+)
+def test_broker_quote_source_labels_are_accepted(field, value):
+    result = run([snapshot("2026-10-05", [signal(**{field: value})])])
+    assert len(result["paths"]) == 1
+    assert result["skipped_signals"] == {}
+
+
+@pytest.mark.parametrize(
+    "field,value", [("price_source", "unknown"), ("chain_source", "unknown"), ("price_source", "")]
+)
+def test_unknown_quote_source_labels_are_rejected(field, value):
+    result = run([snapshot("2026-10-05", [signal(**{field: value})])])
+    assert result["paths"] == []
+    assert result["skipped_signals"] == {"non_broker_quote": 1}
 
 
 def test_unscoped_history_is_not_joined_across_accounts():

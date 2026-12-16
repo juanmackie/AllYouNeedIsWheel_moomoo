@@ -448,6 +448,8 @@ call: delta <= 0.20 and `event_safe` earnings (fresh and successful, dated
 strictly after expiry; broker ETF/index exempt). A qualifying income call
 suppresses repairs for that holding; rank_key within the eligible class is
 unchanged. Repair loss-if-called is explicit.
+A missing or non-positive cost basis cannot classify income vs repair: it is
+a hard blocker (`basis_unavailable`) and the call is never copyable.
 Threatened repairs (ITM, delta >= 0.40, or <=3 DTE within 2% of strike) get a
 screened net-credit up/out ROLL, otherwise CLOSE. Profitable exit calls get
 LET_ASSIGN in cases that would otherwise CLOSE. A covered-call TAKE_PROFIT

@@ -4,6 +4,11 @@ No I/O, order surface, learned policy, or invented option quotes. Each published
 put starts an independent one-contract path. Calls use the first later published
 no-loss call for that account and ticker, in persisted order, after assignment.
 These paths can overlap and must never be summed as a portfolio backtest.
+
+Quote labels are compared case-insensitively. ``price_source`` must be a
+broker source (``broker``/``moomoo``) and ``chain_source`` may also be
+``persisted-broker``: that is a stored copy of broker chain data, and this tool
+still enforces its own quote-age check on the captured broker timestamp.
 """
 
 from __future__ import annotations
@@ -57,10 +62,12 @@ def _signal(raw, published, entry):
         candidate_field(raw, key) for key in ("hard_blockers", "blocked_reason_codes", "risk_gate", "research_only")
     ):
         return "blocked_signal"
+    price_source = str(candidate_field(raw, "price_source") or "").strip().lower()
+    chain_source = str(candidate_field(raw, "chain_source", "broker") or "").strip().lower()
     if (
         candidate_field(raw, "from_yfinance")
-        or candidate_field(raw, "price_source") != "moomoo"
-        or candidate_field(raw, "chain_source", "broker") not in {"broker", "moomoo"}
+        or price_source not in {"broker", "moomoo"}
+        or chain_source not in {"broker", "moomoo", "persisted-broker"}
     ):
         return "non_broker_quote"
     bid, ask, strike = (safe_float(candidate_field(raw, key), None) for key in ("bid", "ask", "strike"))

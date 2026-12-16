@@ -137,6 +137,9 @@ class TestHelperFunctions(unittest.TestCase):
         # Stock code pattern
         self.assertEqual(infer_security_type_from_code("US.AAPL"), "STK")
         self.assertEqual(infer_security_type_from_code("US.TSLA"), "STK")
+        # Class-share dot is part of the ticker, not an exchange separator.
+        self.assertEqual(infer_security_type_from_code("US.BRK.B"), "STK")
+        self.assertEqual(infer_security_type_from_code("US.BRK.B260102C00100000"), "OPT")
 
         # Invalid
         self.assertEqual(infer_security_type_from_code(""), "")
@@ -165,6 +168,14 @@ class TestHelperFunctions(unittest.TestCase):
         self.assertIsNone(parse_option_code_metadata(None))
         self.assertIsNone(parse_option_code_metadata(""))
         self.assertIsNone(parse_option_code_metadata("US.AAPL"))
+
+        # Class shares keep their dotted root after the exchange prefix.
+        result = parse_option_code_metadata("US.BRK.B260102C00100000")
+        self.assertIsNotNone(result)
+        self.assertEqual(result["underlying"], "BRK.B")
+        self.assertEqual(result["expiration"], "20260102")
+        self.assertEqual(result["strike"], 100.0)
+        self.assertEqual(result["option_type"], "CALL")
 
     def test_safe_float(self):
         """Test safe_float"""
@@ -812,6 +823,33 @@ class TestMoomooConnectionDataRetrieval(unittest.TestCase):
         self.assertEqual(position["implied_volatility"], 0.32)
         self.assertEqual(position["bid"], 0.9)
         self.assertEqual(position["ask"], 1.1)
+
+    def test_get_portfolio_preserves_unknown_marks_and_real_zeros(self):
+        conn = self._make_connected_conn()
+        acc_data = MagicMock()
+        acc_data.empty = False
+        acc_data.iloc.__getitem__.return_value = self._make_acc_row({"acc_id": "acct-123", "us_cash": 40000})
+        self.mock_trd_ctx.accinfo_query.return_value = (RET_OK, acc_data)
+        self.mock_trd_ctx.position_list_query.return_value = (
+            RET_OK,
+            pd.DataFrame(
+                [
+                    {"code": "US.AAPL", "qty": 10},
+                    {"code": "US.MSFT", "qty": 5, "average_cost": 0, "nominal_price": 0, "market_val": 0},
+                ]
+            ),
+        )
+
+        result = conn.get_portfolio()
+
+        aapl = result["positions"]["US.AAPL"]
+        self.assertIsNone(aapl["avg_cost"])
+        self.assertIsNone(aapl["market_price"])
+        self.assertIsNone(aapl["market_value"])
+        msft = result["positions"]["US.MSFT"]
+        self.assertEqual(msft["avg_cost"], 0.0)
+        self.assertEqual(msft["market_price"], 0.0)
+        self.assertEqual(msft["market_value"], 0.0)
 
     def test_get_portfolio_keeps_positions_when_option_snapshot_fails(self):
         """One bad option quote batch must not discard the whole portfolio read."""
@@ -1478,6 +1516,7 @@ class TestBrokerEvidence(unittest.TestCase):
         conn = MoomooConnection()
         conn.quote_ctx = MagicMock()
         conn.is_connected = MagicMock(return_value=True)
+        conn._rate_limiter = MagicMock()
         conn.quote_ctx.get_market_snapshot.return_value = (
             RET_OK,
             pd.DataFrame(
@@ -1492,7 +1531,30 @@ class TestBrokerEvidence(unittest.TestCase):
 
         self.assertEqual(result, {"SPY": "etf", "AAPL": "stock"})
         conn.quote_ctx.get_market_snapshot.assert_called_once()
+        conn._rate_limiter.check_rate_limit.assert_called_once()
         self.assertEqual(conn.get_security_type("SPY"), "etf")
+
+    def test_security_types_keep_canonical_class_share_keys(self):
+        conn = MoomooConnection()
+        conn.quote_ctx = MagicMock()
+        conn.is_connected = MagicMock(return_value=True)
+        conn._rate_limiter = MagicMock()
+        conn.quote_ctx.get_market_snapshot.return_value = (
+            RET_OK,
+            pd.DataFrame(
+                [
+                    {"code": "US.BRK.B", "stock_type": "STOCK"},
+                    {"code": "US.AAPL", "stock_type": "STOCK"},
+                ]
+            ),
+        )
+
+        result = conn.get_security_types(["BRK-B", "AAPL"])
+
+        self.assertEqual(result, {"BRK-B": "stock", "AAPL": "stock"})
+        conn._rate_limiter.check_rate_limit.assert_called_once()
+        self.assertEqual(conn.get_security_type("BRK.B"), "stock")
+        self.assertEqual(conn.get_security_type("BRK-B"), "stock")
 
     def test_price_snapshot_preserves_broker_fields_and_seeds_valid_last_price(self):
         conn = MoomooConnection()

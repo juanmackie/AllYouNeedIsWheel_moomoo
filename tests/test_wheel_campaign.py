@@ -228,3 +228,55 @@ def test_build_campaigns_only_returns_stock_rows():
 
     assert len(campaigns) == 1
     assert campaigns[0]["ticker"] == "ABC"
+
+
+def test_zero_broker_average_cost_is_unavailable_not_a_premium_adjusted_basis():
+    position = {"symbol": "US.ABC", "position": 100, "avg_cost": 0}
+    fills = [
+        _fill("s1", "STK", "BUY", 100, 70, "2026-09-01 10:00:00"),
+        _fill(
+            "o1", "OPT", "SELL", 1, 2.0, "2026-09-02 10:00:00", option_type="PUT", strike=70, expiration="2026-09-18"
+        ),
+        _fill("o2", "OPT", "BUY", 1, 0.5, "2026-09-10 10:00:00", option_type="PUT", strike=70, expiration="2026-09-18"),
+    ]
+
+    campaign = build_campaign(position, fills, fill_pull_ok=True, capability_measured=True, open_option_positions=[])
+
+    assert campaign["basis_source"] == "moomoo_avg_cost"
+    assert campaign["adjusted_basis"] == 0.0
+    assert "broker_average_cost_unavailable" in campaign["basis_reasons"]
+
+
+def test_dotted_class_share_open_call_joins_the_campaign():
+    position = {"symbol": "US.BRK.B", "position": 200, "avg_cost": 70.0}
+    fills = [
+        _fill("s1", "STK", "BUY", 200, 70, "2026-09-01 10:00:00", ticker="BRK.B"),
+        _fill(
+            "o1",
+            "OPT",
+            "SELL",
+            1,
+            2.0,
+            "2026-09-02 10:00:00",
+            ticker="BRK.B",
+            option_type="CALL",
+            strike=75,
+            expiration="2026-09-18",
+        ),
+    ]
+    open_call = {
+        "symbol": "US.BRK.B260918C75",
+        "security_type": "OPT",
+        "position": -1,
+        "option_type": "CALL",
+        "expiration": "2026-09-18",
+        "strike": 75,
+    }
+
+    campaign = build_campaign(
+        position, fills, fill_pull_ok=True, capability_measured=True, open_option_positions=[open_call]
+    )
+
+    assert campaign["ticker"] == "BRK.B"
+    assert "open_short_leg_missing_from_ledger" not in campaign["basis_reasons"]
+    assert campaign["available_calls"] == 1

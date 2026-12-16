@@ -75,6 +75,43 @@ class TestBuildPortfolioSnapshot(unittest.TestCase):
         snap = build_portfolio_snapshot(ctx, "r", "REAL", "abc", "t")
         self.assertEqual(snap["positions"][0]["market_val"], 21_050.0)
 
+    def test_missing_broker_marks_stay_unknown_and_real_zeros_stay_zero(self):
+        ctx = {
+            "positions": {
+                "US.AAPL": {"security_type": "STK", "position": 100},
+                "US.MSFT": {
+                    "security_type": "STK",
+                    "position": 5,
+                    "avg_cost": 0,
+                    "cost_price": 0,
+                    "market_price": 0,
+                    "market_val": 0,
+                },
+            }
+        }
+        snap = build_portfolio_snapshot(ctx, "r", "REAL", "abc", "t")
+        by_symbol = {p["symbol"]: p for p in snap["positions"]}
+        for field in ("market_price", "avg_cost", "cost_price", "market_val"):
+            self.assertIsNone(by_symbol["AAPL"][field], field)
+            self.assertEqual(by_symbol["MSFT"][field], 0.0, field)
+
+    def test_dotted_class_share_option_keeps_its_underlying(self):
+        ctx = {
+            "positions": {
+                "US.BRK.B260102C00100000": {
+                    "security_type": "OPT",
+                    "position": -1,
+                    "option_type": "CALL",
+                    "strike": 100,
+                    "expiration": "20260102",
+                }
+            }
+        }
+        snap = build_portfolio_snapshot(ctx, "r", "REAL", "abc", "t")
+        pos = snap["positions"][0]
+        self.assertEqual(pos["symbol"], "BRK.B260102C00100000")
+        self.assertEqual(pos["underlying"], "BRK.B")
+
     def test_none_and_empty_contexts(self):
         snap = build_portfolio_snapshot(None, "r", "SIMULATE", "", "t")
         self.assertEqual(snap["net_liquidation"], 0.0)

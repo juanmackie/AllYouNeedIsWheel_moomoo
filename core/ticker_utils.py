@@ -12,6 +12,7 @@ from core.logging_config import get_logger
 logger = get_logger("ayniwheel.connection", "moomoo")
 
 _OPTION_CODE_RE = re.compile(r"^(?P<underlying>[A-Z0-9-]+)(?P<expiry>\d{6})(?P<right>[CP])(?P<strike>\d+)$")
+_EXCHANGE_PREFIXES = frozenset({"US", "HK", "SZ", "SH", "SS", "SG", "JP", "UK", "DE", "FR", "IT", "CA", "AU", "NZ"})
 
 
 class TickerCache:
@@ -46,10 +47,16 @@ class TickerCache:
 
 
 def format_symbol(symbol):
-    """Format symbol to moomoo format (e.g., US.AAPL)."""
-    if "." not in symbol:
-        return f"US.{symbol}"
-    return symbol
+    """Format symbol to moomoo format (e.g., US.AAPL, US.BRK.B).
+
+    A known exchange prefix is kept. Class-share dots (``BRK.B``) are not an
+    exchange prefix, so they still get the US prefix.
+    """
+    text = str(symbol or "").replace("-", ".")
+    head = text.split(".", 1)[0].upper()
+    if head in _EXCHANGE_PREFIXES:
+        return text
+    return f"US.{text}"
 
 
 def canonical_underlying(ticker):
@@ -74,7 +81,7 @@ def canonical_underlying(ticker):
         s = s.split(":", 1)[-1]
     if "." in s:
         parts = s.split(".", 1)
-        known = {"US", "HK", "SZ", "SH", "SS", "SG", "JP", "UK", "DE", "FR", "IT", "CA", "AU", "NZ"}
+        known = _EXCHANGE_PREFIXES
         if len(parts) == 2 and parts[0] in known:
             s = parts[1]
     s = s.replace(".", "-")

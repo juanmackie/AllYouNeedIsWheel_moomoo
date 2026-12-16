@@ -55,7 +55,7 @@ from core.context_factory import create_contexts
 from core.logging_config import get_logger
 from core.quote_cache import OptionChainCache, PendingRequestCoordinator
 from core.rate_limiter import RateLimiter
-from core.ticker_utils import TickerCache, format_symbol
+from core.ticker_utils import TickerCache, canonical_underlying, format_symbol
 from core.utils import market_now, normalize_iv, safe_float
 
 logger = get_logger("ayniwheel.connection", "moomoo")
@@ -1086,9 +1086,9 @@ class MoomooConnection:
                     pos_key = symbol
                     pos_details = {
                         "shares": safe_float(pos.get("qty", 0)),
-                        "avg_cost": safe_float(pos.get("average_cost", pos.get("cost_price", 0))),
-                        "market_price": safe_float(pos.get("nominal_price", pos.get("last_price", 0))),
-                        "market_value": safe_float(pos.get("market_val", 0)),
+                        "avg_cost": safe_float(pos.get("average_cost", pos.get("cost_price")), None),
+                        "market_price": safe_float(pos.get("nominal_price", pos.get("last_price")), None),
+                        "market_value": safe_float(pos.get("market_val"), None),
                         "unrealized_pnl": safe_float(pos.get("unrealized_pl", pos.get("pl_val", 0))),
                         "security_type": sec_type,
                     }
@@ -1283,23 +1283,23 @@ class MoomooConnection:
             return {}
         try:
             if not self._ensure_quote_context():
-                return {symbol.split(".")[-1]: "stock" for symbol in requested}
-            ret, data = self.quote_ctx.get_market_snapshot(requested)
+                return {canonical_underlying(symbol): "stock" for symbol in requested}
+            ret, data = self.get_market_snapshot(requested)
             if ret != RET_OK or data is None or getattr(data, "empty", True):
-                return {symbol.split(".")[-1]: "stock" for symbol in requested}
-            result = {symbol.split(".")[-1]: "stock" for symbol in requested}
+                return {canonical_underlying(symbol): "stock" for symbol in requested}
+            result = {canonical_underlying(symbol): "stock" for symbol in requested}
             for _, row in data.iterrows():
                 code = str(row.get("code", "") or row.get("symbol", "") or "")
                 if code:
-                    result[code.split(".")[-1]] = self._normalize_security_type_row(row)
+                    result[canonical_underlying(code)] = self._normalize_security_type_row(row)
             return result
         except Exception as exc:
             logger.debug("get_security_types failed: %s", exc)
-            return {symbol.split(".")[-1]: "stock" for symbol in requested}
+            return {canonical_underlying(symbol): "stock" for symbol in requested}
 
     def get_security_type(self, symbol):
         """Return one broker-verified underlying type."""
-        normalized = self.format_symbol(symbol).split(".")[-1]
+        normalized = canonical_underlying(self.format_symbol(symbol))
         return self.get_security_types([symbol]).get(normalized, "stock")
 
     def query_subscription(self, is_all_conn=True):

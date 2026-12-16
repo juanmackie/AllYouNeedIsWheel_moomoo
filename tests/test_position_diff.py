@@ -7,6 +7,7 @@ first-run baseline, and no-change idempotency.
 
 import unittest
 
+from core.portfolio_snapshot import build_portfolio_snapshot
 from core.position_diff import infer_trade_events
 
 
@@ -34,6 +35,30 @@ def _snap(positions, captured_at="2026-08-22T15:00:00+00:00"):
 
 
 class TestInferTradeEvents(unittest.TestCase):
+    def test_dotted_class_share_assignment_round_trips_through_snapshot(self):
+        # Broker spells the class share BRK.B; snapshot parsing must keep it so the
+        # vanished put and the new shares group into one assignment.
+        prev_ctx = {
+            "positions": {
+                "US.BRK.B260102P00100000": {
+                    "security_type": "OPT",
+                    "position": -1,
+                    "option_type": "PUT",
+                    "strike": 100,
+                    "expiration": "20260102",
+                }
+            }
+        }
+        curr_ctx = {"positions": {"US.BRK.B": {"security_type": "STK", "position": 100, "avg_cost": 100.0}}}
+        prev = build_portfolio_snapshot(prev_ctx, "r1", "REAL", "acct", "2026-01-01T00:00:00")
+        curr = build_portfolio_snapshot(curr_ctx, "r2", "REAL", "acct", "2026-01-03T00:00:00")
+
+        events = infer_trade_events(prev, curr)
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event_type"], "assignment")
+        self.assertEqual(events[0]["ticker"], "BRK.B")
+
     def test_first_run_baseline_no_events(self):
         self.assertEqual(infer_trade_events(None, _snap([_opt("AAPL", "20260918", "PUT", 200)])), [])
         self.assertEqual(infer_trade_events(_snap([]), None), [])

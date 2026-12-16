@@ -23,7 +23,7 @@
 ## Local Contracts
 
 - Keep `core` free of `api` and `db` imports entirely: api-layer composition is injected into `WheelRunner` as callables (see `api/services/roll_diagnostics.py`), and persistence is injected as a value or callable. `core.scan_ledger` stays pure; `db.scan_ledger_repository` owns its table I/O.
-- Preserve live-trading safety assumptions and source-of-truth boundaries.
+- Preserve live-trading safety assumptions and source-of-truth boundaries. Broker marks that are absent stay `None` (`get_portfolio`, `portfolio_snapshot`); a measured zero stays `0.0`. Account P&L treats a missing mark as unreconciled, never zero.
 - Scoring changes must preserve or deliberately update the methodology documented in `SCORING.md`; midpoint is display-only and never a ranking basis.
 - Connection logic must avoid leaking handles and should be safe under repeated route/service calls. `MoomooConnection.get_option_chain(..., force_refresh=True)` is the explicit seam for closed-market last-session reads; it must remain query-only.
 

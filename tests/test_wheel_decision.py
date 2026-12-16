@@ -5,11 +5,13 @@ Tests for core/wheel_decision.py - Unified Wheel Decision Engine
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pytest
 
 import core.wheel_decision as _wd_module
 from core.position_scorer import score_existing_position
+from core.scoring_factors import quote_is_stale
 from core.wheel_decision import (
     WheelDecision,
     _calculate_mid_price,
@@ -18,6 +20,8 @@ from core.wheel_decision import (
     _compute_roll_pressure,
     score_contract,
 )
+
+NY_TZ = ZoneInfo("America/New_York")
 
 
 # Deterministic across market hours: the freshness fail-closed gate only
@@ -62,6 +66,11 @@ class TestHelperFunctions(unittest.TestCase):
         self.assertEqual(_clamp(0.5), 0.5)
         self.assertEqual(_clamp(0.0), 0.0)
         self.assertEqual(_clamp(1.0), 1.0)
+
+    def test_future_broker_quote_timestamp_is_stale_not_fresh(self):
+        now = datetime(2026, 10, 5, 15, 0, tzinfo=timezone.utc)  # 11:00 in New York
+        self.assertTrue(quote_is_stale("2026-10-05 12:00:00", as_of_utc=now))
+        self.assertFalse(quote_is_stale("2026-10-05 10:55:00", as_of_utc=now))
 
     def test_calculate_mid_price_both_valid(self):
         """Test _calculate_mid_price with both bid and ask"""
@@ -465,6 +474,27 @@ class TestScoreContractEdgeCases(unittest.TestCase):
         self.assertEqual(result.broker_cost_basis, 105.0)
         self.assertEqual(result.if_called_pnl_vs_basis, 100.0)
 
+    def test_call_without_a_cost_basis_is_blocked_and_not_copyable(self):
+        future_date = (datetime.now() + timedelta(days=21)).strftime("%Y%m%d")
+        option = dict(
+            self.base_option,
+            option_type="CALL",
+            strike=104.0,
+            expiration=future_date,
+            delta=0.15,
+            bid=2.0,
+            ask=2.5,
+        )
+        for position in ({"position": 200}, {"position": 200, "avg_cost": None}, {"position": 200, "avg_cost": 0}):
+            with self.subTest(position=position):
+                portfolio = dict(self.base_portfolio, positions={"AAPL": position})
+                result = score_contract("AAPL", option, 100.0, self.base_profile, portfolio)
+                self.assertIn("basis_unavailable", result.blocked_reason_codes)
+                self.assertTrue(result.hard_blockers)
+                self.assertFalse(result.copy_eligible)
+                self.assertTrue(result.review_only)
+                self.assertNotEqual(result.covered_call_intent, "income")
+
     def _repair_call_fixture(self):
         future_date = (datetime.now() + timedelta(days=21)).strftime("%Y%m%d")
         option = dict(
@@ -809,7 +839,7 @@ class TestScoreContractCSPBuyingPower(unittest.TestCase):
         stale_update_time = _is_quote_stale({"update_time": "2020-01-01 00:00:00"}, from_yfinance=False)
         self.assertTrue(stale_update_time)
         fresh_update_time = _is_quote_stale(
-            {"update_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}, from_yfinance=False
+            {"update_time": datetime.now(NY_TZ).strftime("%Y-%m-%d %H:%M:%S")}, from_yfinance=False
         )
         self.assertFalse(fresh_update_time)
         # Missing evidence fails closed regardless of provenance.

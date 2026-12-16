@@ -330,8 +330,7 @@ def score_contract(
     ask = float(option.get("ask", 0) or 0)
     last = float(option.get("last", 0) or 0)
 
-    # -- Strict quote quality gates for sell signals -------------------------
-    # Require a two-sided market with executable bid and ask.
+    # Strict sell-signal quote gates: require a two-sided market.
     # Ask-only, last-only, zero-mark, or zero-bid quotes are hard blockers.
     blocked_reason_codes = []
     if bid <= 0 and ask <= 0:
@@ -608,14 +607,15 @@ def score_contract(
                     decision.hard_blockers.append(reason)
                     decision.blocked_reason_codes.append("repair_delta_too_high")
                 is_fund = security_type in {"etf", "index"}
-                # Only scoring-time "event_safe" evidence (fresh, successful,
-                # and after expiry) clears a repair call; unknown or stale
-                # earnings fail closed.
+                # Only fresh, successful, after-expiry "event_safe" evidence clears a repair call.
                 earnings_safe = event_tier == "event_safe"
                 if not is_fund and not earnings_safe:
                     reason = "Repair call expiry crosses earnings, or the earnings date is unknown or stale"
                     decision.hard_blockers.append(reason)
                     decision.blocked_reason_codes.append("repair_earnings_before_expiry")
+        else:
+            decision.hard_blockers.append("Covered-call cost basis is unavailable; cannot classify income vs repair")
+            decision.blocked_reason_codes.append("basis_unavailable")
         decision.size_fit = _compute_size_fit(decision, portfolio_context)
 
         # Warnings

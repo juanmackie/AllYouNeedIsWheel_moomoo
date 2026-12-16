@@ -21,7 +21,7 @@ from core.utils import safe_float as _safe_float
 
 # Option-code shape produced by Moomoo after stripping the "US." prefix, e.g.
 # TSLA260904P00300000 -> underlying TSLA, expiry 260904, right P, strike 300.
-_OPTION_CODE_RE = re.compile(r"^(?P<under>[A-Z]+)(?P<expiry>\d{6})(?P<right>[CP])(?P<strike>\d+)$")
+_OPTION_CODE_RE = re.compile(r"^(?P<under>[A-Z]+(?:\.[A-Z]+)*)(?P<expiry>\d{6})(?P<right>[CP])(?P<strike>\d+)$")
 
 
 def _option_underlying(code: str) -> str:
@@ -63,7 +63,8 @@ def _serialize_position(raw_symbol: str, pos: dict) -> dict | None:
         elif field == "option_type":
             entry[field] = str(value or "").upper()
         else:
-            entry[field] = _safe_float(value)
+            # Missing broker marks stay unknown (None), never a fabricated zero.
+            entry[field] = _safe_float(value, None)
     # Canonical contract key for options: SYMBOL yyyymmdd C/P strike.
     if security_type == "OPT":
         entry["contract_key"] = f"{symbol} {entry['expiration']} {entry['option_type'][:1] or '?'}{entry['strike']}"
