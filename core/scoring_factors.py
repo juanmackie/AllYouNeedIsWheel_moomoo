@@ -1,7 +1,8 @@
 """
-Pure scoring factor functions and shared sub-score computations.
+Pure scoring, ranking, and CSP gate helpers.
 
-Extracted from wheel_decision.py to reduce god-file size.
+Extracted from wheel_decision.py and recommendation_ranking.py so offline
+research can import the production rules without application logging setup.
 All functions are stateless helpers with no service dependencies.
 """
 
@@ -11,6 +12,8 @@ from math import floor, isfinite
 from zoneinfo import ZoneInfo
 
 from core.sizing import remaining_underlying_capital
+from core.ticker_utils import earnings_underlying_ticker
+from core.utils import safe_float
 
 logger = logging.getLogger(__name__)
 
@@ -353,3 +356,98 @@ def _compute_expected_move_buffer(decision) -> float:
     expected_move_pct = (expected_move / decision.stock_price) * 100
     buffer = decision.otm_pct - expected_move_pct
     return round(buffer, 1)
+
+
+LEVERAGED_ETF = "leveraged_etf"
+EARNINGS_BEFORE_EXPIRY = "earnings_before_expiry"
+EARNINGS_UNKNOWN = "earnings_unknown"
+
+
+def candidate_field(candidate: dict, field: str, default=None):
+    """Read a field from the candidate or its embedded wheel_decision."""
+    decision = candidate.get("wheel_decision") or {}
+    value = candidate.get(field)
+    return decision.get(field, default) if value is None else value
+
+
+def rank_velocity(candidate: dict) -> float:
+    """Executable-bid premium velocity (bid × 100 ÷ DTE)."""
+    explicit = candidate_field(candidate, "premium_velocity_per_day")
+    if explicit is not None:
+        try:
+            return float(explicit or 0)
+        except (TypeError, ValueError):
+            pass
+    bid_premium = candidate_field(candidate, "bid_premium_per_contract")
+    if bid_premium is None:
+        bid = candidate_field(candidate, "bid", 0) or 0
+        bid_premium = float(bid) * 100
+    dte = safe_float(candidate_field(candidate, "dte", 0), default=0.0) or 0.0
+    return premium_velocity_per_day(safe_float(bid_premium, default=0.0) or 0.0, dte)
+
+
+def rank_capital_velocity(candidate: dict) -> float:
+    """Return executable premium per secured dollar per day for ranking."""
+    explicit = candidate_field(candidate, "capital_velocity_per_day")
+    if explicit is not None:
+        try:
+            return float(explicit or 0)
+        except (TypeError, ValueError):
+            pass
+
+    annualized = candidate_field(candidate, "annualized_return")
+    if annualized is not None:
+        try:
+            # annualized_return is stored as a percentage, while this helper
+            # returns a decimal daily rate.
+            return float(annualized or 0) / (365 * 100)
+        except (TypeError, ValueError):
+            pass
+
+    bid_premium = candidate_field(candidate, "bid_premium_per_contract")
+    if bid_premium is None:
+        bid = candidate_field(candidate, "bid", 0) or 0
+        bid_premium = float(bid) * 100
+    option_type = str(candidate_field(candidate, "option_type", "")).upper()
+    capital_base = safe_float(candidate_field(candidate, "strike", 0), default=0.0) * 100
+    if option_type == "CALL":
+        capital_base = safe_float(candidate_field(candidate, "stock_price", 0), default=0.0) * 100
+    dte = safe_float(candidate_field(candidate, "dte", 0), default=0.0) or 0.0
+    return capital_velocity_per_day(safe_float(bid_premium, default=0.0) or 0.0, capital_base, dte)
+
+
+def rank_key(candidate: dict):
+    return (
+        -rank_capital_velocity(candidate),
+        -rank_velocity(candidate),
+        str(candidate.get("ticker", "")).upper(),
+        str(candidate.get("expiration", "")),
+        float(candidate.get("strike", 0) or 0),
+        str(candidate_field(candidate, "option_type", "")).upper(),
+    )
+
+
+def csp_tail_risk_gate(candidate: dict, leveraged_tickers=()) -> tuple[str, str] | None:
+    """Return (reason_code, reason_text) when a new CSP must stay research-only, else None.
+
+    Owner decision 2026-10-23. Checks run in order: leveraged or inverse ETF,
+    then earnings inside expiry, then unknown earnings (missing or empty
+    event_tier). event_safe and event_not_applicable (non-leveraged ETF or index)
+    pass. Ranking order is unchanged. Covered calls and rolls of held positions
+    are not gated.
+    """
+    underlying = earnings_underlying_ticker(str(candidate.get("ticker") or "")).upper()
+    leveraged = {earnings_underlying_ticker(str(t or "")).upper() for t in leveraged_tickers}
+    leveraged.discard("")
+    if underlying and underlying in leveraged:
+        return (
+            LEVERAGED_ETF,
+            "Research-only: leveraged/inverse ETF — daily-reset gap risk is larger than the premium shows",
+        )
+    event_tier = str(candidate.get("event_tier") or "")
+    if event_tier == "earnings_before_expiry":
+        earnings_date = candidate.get("earnings_date") or "a known date"
+        return EARNINGS_BEFORE_EXPIRY, f"Research-only: earnings on {earnings_date} fall before expiry"
+    if event_tier in {"", "event_unknown"}:
+        return EARNINGS_UNKNOWN, "Research-only: earnings date unknown — cannot confirm it falls after expiry"
+    return None

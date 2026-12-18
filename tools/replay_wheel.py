@@ -19,8 +19,7 @@ from collections import Counter
 from datetime import date, time
 from zoneinfo import ZoneInfo
 
-from api.services.recommendation_ranking import candidate_field
-from core.scoring_factors import parse_broker_timestamp
+from core.scoring_factors import candidate_field, parse_broker_timestamp
 from core.utils import safe_float
 
 NY = ZoneInfo("America/New_York")

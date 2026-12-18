@@ -255,3 +255,7 @@ and the TrueNAS/Tailscale Compose stack (`compose.yaml`, `docs/truenas-deploymen
 remain strictly isolated from the read-only web dashboard. The archived donor
 `Moomoo Signal v2` and research repos `Swingtrade-Signals` / `PEAD Options`
 are preserved read-only; see the migration ledger in `docs/migration-ledger.md`.
+
+## Offline research
+
+[ORACLE](docs/oracle.md) audits saved account evidence and compares simulated put strategies against cash, stock and SPY. It runs locally without broker access. Results never change production signals.

@@ -3,13 +3,14 @@ Ticker formatting and normalization utilities for moomoo.
 Extracted from the decomposed connection modules for maintainability.
 """
 
+import logging
 import re
 import threading
 import time
 
-from core.logging_config import get_logger
-
-logger = get_logger("ayniwheel.connection", "moomoo")
+# Preserve the connection logger name without configuring handlers or log
+# directories at import time; offline tools import ticker helpers directly.
+logger = logging.getLogger("ayniwheel.connection")
 
 _OPTION_CODE_RE = re.compile(r"^(?P<underlying>[A-Z0-9-]+)(?P<expiry>\d{6})(?P<right>[CP])(?P<strike>\d+)$")
 _EXCHANGE_PREFIXES = frozenset({"US", "HK", "SZ", "SH", "SS", "SG", "JP", "UK", "DE", "FR", "IT", "CA", "AU", "NZ"})

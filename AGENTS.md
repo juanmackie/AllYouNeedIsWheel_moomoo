@@ -12,7 +12,7 @@ AllYouNeedIsWheel is a wheel desk: it publishes ordered next actions for broker 
 
 - `app.py` — Flask application factory, config load, SQLite data layer, one-screen dashboard, redirects for retired /portfolio and /options paths. Explicit application startup recovers persisted active refresh attempts when no process-local worker owns them, preserving published snapshots. Runtime services start only via explicit entry points (`run_api.py`, `python app.py`); importing never opens the DB or starts threads.
 - `config.py` — application defaults and environment overrides, including the wheel risk preset default.
-- `api/` — route blueprints and service orchestration (run, settings, watchlist, options, portfolio, earnings, source policy, strategy lab); `api/services/recommendation_ranking.py` owns shortlist ordering.
+- `api/` — route blueprints and service orchestration (run, settings, watchlist, options, portfolio, earnings, source policy, strategy lab); `api/services/recommendation_ranking.py` exposes shortlist ordering, backed by pure ranking and CSP gate helpers in `core/scoring_factors.py`.
 - `core/strategy_lab.py` + `api/services/strategy_lab_service.py` + `api/routes/strategies.py` — on-demand research lanes for the r/optionstrading guide: 0-3 DTE index/ETF iron condors, 0-2 DTE momentum gamma, and 3-10 DTE far-OTM lottos. Pure selection math lives in `core`; the service reads Moomoo prices/types/chains; `POST /api/strategies/scan` is the only entry point. Bounded to five symbols per lane, top three signals per lane, and the same signed-in Moomoo watchlist group as the wheel scan. Query-only to the broker; discovered contract ranges persist through the shared directory cache (7-day retention), as in the wheel scan. Same-day expiries drop out of the condor and momentum lanes once the session has closed. Display-only chain context (put/call OI ratio, 25-delta skew, near-spot IV) and selected-contract IV come from the same Moomoo quotes and never gate or reorder signals. Intraday order flow, the guide's dip-rebound entry, news/rumour catalysts, and monthly-close timing are deliberately unmodelled (no Moomoo evidence), and nothing in this lane is copyable.
 - `core/` — trading, scoring, connection, cache, wheel runner, immutable run model, presets, exit playbook, growth math, decision logic.
 - `db/` — SQLite schema, migrations, pooling, repositories.
@@ -21,6 +21,7 @@ AllYouNeedIsWheel is a wheel desk: it publishes ordered next actions for broker 
 - `docs/architecture/README.md` + `docs/architecture/capabilities.json` — the capability map and architectural rules. `scripts/architecture.py` makes them executable (boundary direction, module/function budgets, coverage, and test-impact mapping).
 - `tests/` — Python, frontend, fixture, and e2e verification.
 - `tools/probe_option_chain_cost.py` — manual query-only Step-0 capability gate for ranged contract discovery and 400-code option snapshots; no scan redesign proceeds until its closed-market measurements pass.
+- `tools/oracle.py`, `tools/oracle_shadow.py` and `tools/oracle_archive.py` — offline scoped evidence audit, local experiment registration, simulated CSP portfolios and optional broker cache preservation. Reports stay private under `_tmp/oracle/`. Imports stay free of application logging and SDK profile bootstrap. No promotion, execution or scanner inputs. See `docs/oracle.md`.
 - `tools/replay_signals.py` — manual walk-forward replay of persisted CSP signals (hold to expiry, broker-calibrated fees, slippage grid, pool/stock/SPY/cash baselines, predeclared verdict). Reads `options.db` read-only and Moomoo daily candles (query-only); private output goes to `_tmp/replay/`.
 - `tools/replay_wheel.py` — pure, simulated one-contract CSP → assignment → captured covered-call paths for the replay report. Uses account-scoped published Moomoo evidence, records unknown/open paths, and leaves the CSP verdict and runtime decisions unchanged. See `tests/README.md` for assumptions and verification.
 - `tools/verify_returns.py` — manual query-only reconciliation of the dashboard's return figures against raw broker deals, order fees, positions, NAV, and cash flows. It recomputes P&L independently; private output goes to `_tmp/verify/`.
@@ -61,7 +62,7 @@ AllYouNeedIsWheel is a wheel desk: it publishes ordered next actions for broker 
 ## Known gaps
 
 - Review item S03 is now RESOLVED on both halves: the ranking half by owner
-decision (capital-return-first ordering in `api/services/recommendation_ranking.py`),
+decision (capital-return-first ordering in `core/scoring_factors.py`, re-exported by `api/services/recommendation_ranking.py`),
 and the actionability/state-table half by implementation (read-time
 session/coverage resolution in `core/run_model.py`, live/staged/review_only
 signal modes, and copy revalidation at `api/routes/run.py::evaluate_copy_check`,

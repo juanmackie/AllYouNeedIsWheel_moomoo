@@ -3,6 +3,7 @@
 Synthetic data only. No broker, network, or options.db access.
 """
 
+import json
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -296,6 +297,28 @@ def test_candle_quota_check_aborts_when_remaining_quota_is_short(tmp_path):
     with pytest.raises(_Abort):
         store._check_quota(2)
     conn.quote_ctx.get_history_kl_quota.assert_called_once_with(get_detail=False)
+
+
+def test_candle_store_records_capture_time_and_refetches_legacy_cache(tmp_path, monkeypatch):
+    from tools import replay_signals
+
+    path = tmp_path / "prices.json"
+    store = CandleStore(path, object(), force=False)
+    store.cache = {"SPY": {"start": "2026-09-01", "end": "2026-09-04", "rows": []}}
+    assert not store._covers("SPY", date(2026, 9, 1), date(2026, 9, 4))
+    monkeypatch.setattr(store, "_check_quota", lambda _count: None)
+    monkeypatch.setattr(
+        replay_signals,
+        "_fetch_symbol",
+        lambda _conn, symbol, start, end: [{"date": "2026-09-04", "open": 52.0, "close": 52.0, "adj_close": 52.0}],
+    )
+
+    store.ensure({"SPY": date(2026, 9, 1)}, date(2026, 9, 4))
+
+    saved = json.loads(path.read_text())["SPY"]
+    assert datetime.fromisoformat(saved["fetched_at"]).tzinfo is not None
+    assert saved["rows"][0]["date"] == "2026-09-04"
+    assert store._covers("SPY", date(2026, 9, 1), date(2026, 9, 4))
 
 
 def test_fee_calibration_ignores_null_fees_and_zero_price_fills():

@@ -36,9 +36,8 @@ from zoneinfo import ZoneInfo
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-import core.moomoo_sdk_log  # noqa: E402,F401 - prepares the SDK log dir before moomoo imports
-from api.services.recommendation_ranking import candidate_field, csp_tail_risk_gate, rank_key  # noqa: E402
 from config import Config  # noqa: E402
+from core.scoring_factors import candidate_field, csp_tail_risk_gate, rank_key  # noqa: E402
 from core.utils import safe_float  # noqa: E402
 from tools.replay_wheel import render_wheel, replay_wheel  # noqa: E402
 
@@ -61,6 +60,13 @@ BOOTSTRAP_SEED = 7
 YF_TOLERANCE = 0.005
 FILL_WINDOW_SESSIONS = 3
 SPY_WINDOW_BEFORE = timedelta(days=10)
+
+
+def _prepare_sdk_log_dir():
+    """Load the SDK log bootstrap only when a live connection is opened."""
+    import core.moomoo_sdk_log  # noqa: F401 - prepares the SDK log dir before moomoo imports
+
+
 RULE_ORDER = ("R0_published", "R1_current", "R2_no_tail_gate", "R3_low_delta", "R4_model_ev", "POOL", "POOL_ALL")
 R5_ORDER = ("R5_calm", "R5_mom", "R5_liq")
 RULE_ORDER = RULE_ORDER + R5_ORDER  # variants are measured after the frozen rules
@@ -1678,15 +1684,26 @@ class CandleStore:
             return
         self._check_quota(len(needed))
         for symbol, start in sorted(needed.items()):
+            fetched_at = datetime.now(timezone.utc).isoformat()
             rows = _fetch_symbol(self.conn, symbol, start.isoformat(), end.isoformat())
-            self.cache[symbol] = {"start": start.isoformat(), "end": end.isoformat(), "rows": rows}
+            self.cache[symbol] = {
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "fetched_at": fetched_at,
+                "rows": rows,
+            }
             self.fetched.append(symbol)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(self.cache), encoding="utf-8")
 
     def _covers(self, symbol: str, start: date, end: date) -> bool:
         record = self.cache.get(symbol)
-        return bool(record) and record["start"] <= start.isoformat() and record["end"] >= end.isoformat()
+        return (
+            bool(record)
+            and bool(record.get("fetched_at"))
+            and record["start"] <= start.isoformat()
+            and record["end"] >= end.isoformat()
+        )
 
     def _check_quota(self, uncached: int) -> None:
         from moomoo import RET_OK
@@ -1707,6 +1724,7 @@ class CandleStore:
 
 def _connect():
     """Query-only OpenD connection, built the same way as tools/probe_broker_history.py."""
+    _prepare_sdk_log_dir()
     from core.connection_manager import MoomooConnection
 
     config = Config()
