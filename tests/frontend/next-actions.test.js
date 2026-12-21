@@ -37,7 +37,7 @@ describe('next actions desk', () => {
         // An eligible staged ticket has no ineligibility reason to show.
         expect(root.querySelector('.copy-ticket-btn').title).toBe('');
         const noAction = root.querySelector('details');
-        expect(noAction.querySelector('summary').textContent).toBe('No action needed (2)');
+        expect(noAction.querySelector('summary').textContent).toContain('HOLD / WAIT (2)');
         expect(noAction.textContent).toContain('No qualifying call');
         expect(noAction.textContent).toContain('Position is healthy');
         expect(root.querySelector('.recommendation-card')).toBeNull();
@@ -57,6 +57,8 @@ describe('next actions desk', () => {
     it('renders a clear no-run state and an empty completed-run state', () => {
         renderNextActions(null);
         expect(document.getElementById('next-actions-content').textContent).toContain('Waiting for a completed run');
+        renderNextActions({ run: { run_id: 'legacy' } });
+        expect(document.getElementById('next-actions-content').textContent).toContain('Next actions unavailable');
         renderNextActions({ run: { run_id: 'empty' }, next_actions: [] });
         expect(document.getElementById('next-actions-content').textContent).toContain('This run has no next actions');
     });
@@ -127,7 +129,104 @@ describe('next actions desk', () => {
         const summary = document.getElementById('next-actions-changes');
         expect(summary.textContent).toContain('No material change');
         expect(summary.textContent).toContain('3 action(s) unchanged');
+        expect(summary.textContent).toContain('not resolved');
+        expect(summary.textContent).not.toContain('nothing to do');
         expect(document.querySelectorAll('.action-change-badge')).toHaveLength(0);
+    });
+
+    it('keeps unchanged actions listed as outstanding instead of nothing to do', () => {
+        const snapshot = structuredClone(run);
+        snapshot.eligibility = {
+            coverage: { truth: 'complete', scanned: 3, total: 3, reasons: [] },
+            quote_freshness: { fresh: true, stale_symbols: [] },
+            session: { state: 'closed', reasons: [] },
+        };
+        snapshot.next_actions[0].action_id = 'AA:CALL:45.5:20261023';
+        snapshot.next_actions[0].eligibility = { mode: 'staged', reasons: [] };
+        snapshot.next_actions[1].action_id = 'SOFI:SHARES_FREE';
+        snapshot.next_actions[2].action_id = 'UBER:SHORT_PUT';
+        snapshot.changes = {
+            first_publication: false,
+            comparable: true,
+            previous_published_at: '2026-01-01T00:00:00+00:00',
+            new: [], changed: [], resolved: [], unchanged_count: 3,
+        };
+        renderNextActions(snapshot);
+        const summary = document.getElementById('next-actions-summary');
+        expect(summary.textContent).toContain('1 staged ticket for the next US open: AA (unchanged)');
+        expect(summary.textContent).toContain('2 HOLD/WAIT decisions (no ticket): SOFI, UBER');
+        const changes = document.getElementById('next-actions-changes');
+        expect(changes.textContent).toContain('not resolved');
+        expect(changes.textContent).toContain('1 ticket still listed below');
+        expect(changes.textContent).not.toContain('nothing to do');
+        // No NEW/CHANGED badge, but the unchanged outstanding ticket is marked.
+        expect(document.querySelector('[data-change]')).toBeNull();
+        expect(document.querySelectorAll('.action-unchanged-badge')).toHaveLength(1);
+    });
+
+    it('separates optional cash, blocked tickets and HOLD/WAIT without an all-clear', () => {
+        const snapshot = structuredClone(run);
+        snapshot.eligibility = {
+            coverage: { truth: 'complete', scanned: 2, total: 2, reasons: [] },
+            quote_freshness: { fresh: true, stale_symbols: [] },
+            session: { state: 'open', reasons: [] },
+        };
+        snapshot.next_actions = [
+            {
+                rank: 1, action_id: 'CASH', underlying: 'CASH', wheel_state: 'CASH', verdict: 'DEPLOY_CASH',
+                eligibility: { mode: 'staged', reasons: [] },
+                ticket: { kind: 'open', legs: [{ side: 'SELL', option_type: 'PUT', ticker: 'AA', strike: 10, expiration: '20261023', quantity: 1, executable_price: 1, limit_target: 1 }] },
+            },
+            {
+                rank: 2, action_id: 'SOFI:CALL:20:20261023', underlying: 'SOFI', wheel_state: 'SHARES_COVERED', verdict: 'SELL_CALL',
+                eligibility: { mode: 'review_only', reasons: ['coverage incomplete'] },
+                ticket: { kind: 'open', legs: [{ side: 'SELL', option_type: 'CALL', ticker: 'SOFI', strike: 20, expiration: '20261023', quantity: 1, executable_price: 1, limit_target: 1 }] },
+            },
+            { rank: 3, action_id: 'UBER:SHARES_FREE', underlying: 'UBER', wheel_state: 'SHARES_FREE', verdict: 'WAIT', reasons: ['No qualifying covered call'] },
+            { rank: 4, action_id: 'TSLA:SHORT_PUT', underlying: 'TSLA', wheel_state: 'SHORT_PUT', verdict: 'HOLD', position: { quantity: 1, entry_credit: 2, mark: 1 } },
+        ];
+        renderNextActions(snapshot);
+        const root = document.getElementById('next-actions-content');
+        const summary = document.getElementById('next-actions-summary');
+        expect(summary.textContent).toContain('Optional cash plan · stage for US open');
+        expect(summary.textContent).toContain('1 blocked ticket (review only): SOFI');
+        expect(summary.textContent).toContain('2 HOLD/WAIT decisions (no ticket): UBER, TSLA');
+        expect(summary.textContent).not.toContain('all clear');
+        // Cash stays optional: it is neither a ready nor a blocked ticket line.
+        expect(summary.querySelectorAll('[data-summary-kind="live"], [data-summary-kind="staged"]')).toHaveLength(0);
+        expect(root.querySelector('details summary').textContent).toContain('HOLD / WAIT (2)');
+        expect(root.querySelector('details').textContent).toContain('No qualifying covered call');
+    });
+
+    it('names missing, partial and stale evidence instead of an all-clear', () => {
+        renderNextActions(run);
+        let evidence = document.querySelector('[data-evidence-level]');
+        expect(evidence.dataset.evidenceLevel).toBe('missing');
+        expect(evidence.textContent).toContain('server eligibility is missing');
+
+        const partial = structuredClone(run);
+        partial.eligibility = {
+            coverage: { truth: 'partial', scanned: 1, total: 2, reasons: ['partial coverage (1/2 symbols; missing: TSLA) — copy blocked'] },
+            quote_freshness: { fresh: false, stale_symbols: ['AA', 'TSLA'] },
+            session: { state: 'open', reasons: [] },
+        };
+        renderNextActions(partial);
+        evidence = document.querySelector('[data-evidence-level]');
+        expect(evidence.dataset.evidenceLevel).toBe('partial');
+        expect(evidence.textContent).toContain('partial coverage');
+        expect(evidence.textContent).toContain('stale quotes: AA, TSLA');
+        expect(evidence.textContent).not.toContain('all clear');
+
+        const stale = structuredClone(run);
+        stale.eligibility = {
+            coverage: { truth: 'complete', scanned: 2, total: 2, reasons: [] },
+            quote_freshness: { fresh: false, stale_symbols: [] },
+            session: { state: 'open', reasons: [] },
+        };
+        renderNextActions(stale);
+        evidence = document.querySelector('[data-evidence-level]');
+        expect(evidence.dataset.evidenceLevel).toBe('stale');
+        expect(evidence.textContent).toContain('quote freshness not confirmed');
     });
 
     it('says so when nothing can be compared yet', () => {

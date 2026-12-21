@@ -51,6 +51,7 @@ test('evening: next-action cash ticket is visible and stages only after copy rev
     await server.publish('complete_closed');
     await page.goto('/');
     await expect(page.locator('#run-status')).toContainText('PLANNING');
+    await expect(page.locator('#next-actions-summary')).toContainText('Optional cash plan · stage for US open');
     const action = page.locator('#next-actions-content').locator('.next-action-card').first();
     await expect(action).toContainText('DEPLOY_CASH');
     await expect(action).toContainText('Source: Moomoo OpenD');
@@ -103,6 +104,8 @@ test('evening: planning run with partial scan coverage → review-only with visi
 test('evening: persisted-broker fallback evidence → review-only (nothing copied)', async ({ page }) => {
     await server.publish('persisted_fallback');
     await page.goto('/');
+    await expect(page.locator('#next-actions-summary')).toContainText('Optional cash plan · review only');
+    await expect(page.locator('.next-action-copy-btn')).toBeDisabled();
 
     await expect(page.locator('#run-status')).toContainText('PLANNING');
     const cards = page.locator('#top-recommendations-content .recommendation-card');

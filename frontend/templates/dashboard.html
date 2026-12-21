@@ -5,13 +5,7 @@
 
 {% block content %}
 <section class="dashboard-area dashboard-area--operations" id="scan-status" aria-labelledby="scan-status-title">
-  <header class="dashboard-area__header">
-    <div class="dashboard-area__heading">
-      <span class="ft-section__num">01 · SCAN STATUS</span>
-      <h1 class="dashboard-area__title" id="scan-status-title">Check the latest run</h1>
-      <p class="dashboard-area__description">Confirm the scan state, data freshness, and any limits before reviewing signals.</p>
-    </div>
-  </header>
+  <h1 class="ft-section__num desk-heading" id="scan-status-title">01 · Scan status</h1>
   {% include "partials/dashboard/run_strip.html" %}
   <div id="run-progress-details" class="run-progress-details" hidden role="status" aria-live="polite" aria-atomic="true">
     <span class="run-progress-details__label">Refresh progress</span>

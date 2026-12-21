@@ -48,4 +48,4 @@
 - Keep DOM selectors stable when tests depend on them.
 - Avoid large cross-feature files; place behavior near the feature folder that owns it.
 
-- `next-actions.js` renders from the single run-strip poll sink with textContent. Shared `ticket.js` owns eligibility, fingerprints, taken state, ticket formatting, and copying for all panels. Cash plans revalidate every line; close/roll copies use fresh ask/bid and explicit manual-only wording.
+- `next-actions.js` renders from the single run-strip poll sink with textContent. The summary keeps outstanding decisions visible across unchanged runs and uses each ticket’s server eligibility. Shared `ticket.js` owns eligibility, fingerprints, taken state, ticket formatting, and copying for all panels. Cash plans revalidate every line; close/roll copies use fresh ask/bid and explicit manual-only wording.

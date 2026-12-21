@@ -1,6 +1,10 @@
 import { copyEligibility, copyTicket } from './ticket.js';
 
 const SIGNAL_ONLY = 'Signal only — place manually in Moomoo';
+// Verdicts that mean "no ticket this run"; they still carry held risk, so they are
+// never reported as an all-clear.
+const NO_ACTION_VERDICTS = new Set(['HOLD', 'WAIT']);
+const SUMMARY_NAME_LIMIT = 4;
 const BASIS_REASONS = {
     missing_underlying_ticker: 'The broker holding has no recognized ticker.',
     fill_pull_not_successful_this_refresh: 'Fill history was not verified during this refresh.',
@@ -51,6 +55,81 @@ function normalizeReasons(action) {
     return reasons.map((reason) => typeof reason === 'string'
         ? reason
         : reason?.text || reason?.reason_text || reason?.reason_code || '').filter(Boolean);
+}
+
+function actionHasTicket(action) {
+    return Array.isArray(action?.ticket?.legs) && action.ticket.legs.length > 0;
+}
+
+function actionEligibility(action) {
+    return copyEligibility({ eligibility: action.eligibility || action.ticket?.eligibility });
+}
+
+function isOutstanding(action) {
+    return !NO_ACTION_VERDICTS.has(String(action.verdict || '').toUpperCase());
+}
+
+// Keep the first outstanding decision first, even when it has no ticket.
+function renderDecisionSummary(root, snapshot, actions, unchanged) {
+    const section = document.createElement('div');
+    section.id = 'next-actions-summary';
+    const groups = new Map();
+    for (const action of actions) {
+        const cash = action.wheel_state === 'CASH' || action.verdict === 'DEPLOY_CASH';
+        const mode = actionHasTicket(action) ? actionEligibility(action).mode : null;
+        const kind = cash ? 'cash' : !isOutstanding(action) ? 'holding'
+            : mode === 'review_only' ? 'blocked' : mode || 'review';
+        if (!groups.has(kind)) groups.set(kind, []);
+        groups.get(kind).push(action);
+    }
+    const list = document.createElement('ul');
+    list.setAttribute('aria-label', 'Published decisions');
+    for (const [kind, items] of groups) {
+        if (kind === 'cash') {
+            const cash = items[0];
+            const labels = {
+                live: 'Optional cash plan · live ticket',
+                staged: 'Optional cash plan · stage for US open',
+                review_only: 'Optional cash plan · review only',
+            };
+            const label = actionHasTicket(cash) ? labels[actionEligibility(cash).mode] : 'No cash ticket in this run';
+            text(list, 'li', label + (unchanged(cash) ? ' (unchanged)' : '')).dataset.summaryKind = kind;
+            continue;
+        }
+        const n = items.length;
+        const names = items.slice(0, SUMMARY_NAME_LIMIT).map(item =>
+            String(item.underlying || '—').toUpperCase() + (kind !== 'holding' && unchanged(item) ? ' (unchanged)' : '')
+        ).join(', ') + (n > SUMMARY_NAME_LIMIT ? ` +${n - SUMMARY_NAME_LIMIT} more` : '');
+        const plural = n === 1 ? '' : 's';
+        const labels = {
+            live: `live ticket${plural}`,
+            staged: `staged ticket${plural} for the next US open`,
+            blocked: `blocked ticket${plural} (review only)`,
+            holding: `HOLD/WAIT decision${plural} (no ticket)`,
+            review: `decision${plural} to review`,
+        };
+        const line = `${n} ${labels[kind]}: ${names}`;
+        text(list, 'li', line).dataset.summaryKind = kind;
+    }
+    if (groups.size) section.appendChild(list);
+
+    // Only surface gaps here. The strip already shows coverage and quote age.
+    const { coverage, quote_freshness: quotes, session } = snapshot.eligibility || {};
+    const gaps = [];
+    if (!snapshot.eligibility) gaps.push('server eligibility is missing');
+    else {
+        if (coverage?.truth !== 'complete') gaps.push(coverage?.reasons?.[0] || 'Coverage incomplete or unknown');
+        if (!['open', 'closed'].includes(session?.state)) gaps.push('Session unconfirmed');
+        if (quotes?.fresh !== true) gaps.push(quotes?.stale_symbols?.length
+            ? 'stale quotes: ' + quotes.stale_symbols.join(', ') : 'quote freshness not confirmed');
+    }
+    if (snapshot.run.errors?.length) gaps.push('Check run errors');
+    if (gaps.length) {
+        const warning = text(section, 'p', gaps.join(' · '), 'small mb-0');
+        warning.dataset.evidenceLevel = !coverage || !session ? 'missing'
+            : coverage.truth !== 'complete' ? 'partial' : quotes?.fresh !== true ? 'stale' : 'review';
+    }
+    root.appendChild(section);
 }
 
 function renderCampaigns(root, campaigns, actions) {
@@ -164,7 +243,7 @@ export function positionLine(action) {
     return parts.join(' · ');
 }
 
-function makeActionCard(action, snapshot, changeStatus = null) {
+function makeActionCard(action, snapshot, changeStatus = null, unchanged = false) {
     const ticker = String(action?.underlying || '—').toUpperCase();
     const card = document.createElement('article');
     card.className = 'next-action-card border p-3';
@@ -176,8 +255,12 @@ function makeActionCard(action, snapshot, changeStatus = null) {
     text(head, 'span', action?.verdict || 'REVIEW', 'badge bg-secondary');
     if (changeStatus === 'new') text(head, 'span', 'NEW', 'badge bg-primary action-change-badge');
     if (changeStatus === 'changed') text(head, 'span', 'CHANGED', 'badge bg-warning text-dark action-change-badge');
+    if (!changeStatus && unchanged && isOutstanding(action)) {
+        const badge = text(head, 'span', 'UNCHANGED', 'badge bg-light text-dark border action-unchanged-badge');
+        badge.title = 'No material change since the previous run; this action still applies.';
+    }
     if (action?.urgency) text(head, 'span', String(action.urgency).replaceAll('_', ' '), 'badge bg-info text-dark');
-    if (action?.wheel_state) text(head, 'span', String(action.wheel_state).replaceAll('_', ' '), 'small text-muted');
+    if (action?.wheel_state && action.wheel_state !== ticker) text(head, 'span', String(action.wheel_state).replaceAll('_', ' '), 'small text-muted');
     if (action?.deadline) text(head, 'span', `by ${String(action.deadline).replaceAll('_', ' ')}`, 'small text-muted');
     card.appendChild(head);
 
@@ -193,7 +276,7 @@ function makeActionCard(action, snapshot, changeStatus = null) {
     }
 
     const ticket = action?.ticket;
-    if (ticket && Array.isArray(ticket.legs) && ticket.legs.length) {
+    if (actionHasTicket(action)) {
         ticket.legs.forEach((leg) => {
             const expiry = String(leg.expiration || '').replace(/-/g, '');
             const ticker = String(leg.ticker || action?.underlying || '—').toUpperCase();
@@ -219,7 +302,7 @@ function makeActionCard(action, snapshot, changeStatus = null) {
             text(card, 'p', `Assignment P&L vs ${basisLabelFor(action.basis_source)}: ${money(action.if_called_pnl_vs_basis)}`, 'small mb-2');
         }
 
-        const eligibility = copyEligibility({ eligibility: action.eligibility || ticket.eligibility });
+        const eligibility = actionEligibility(action);
         const controls = document.createElement('div');
         controls.className = 'd-flex flex-column align-items-start';
         const button = document.createElement('button');
@@ -263,7 +346,7 @@ function changeStatusMap(changes) {
  * One-line answer to "what changed since I last looked?". Reordering alone
  * produces no change (stable action identity + revision from the backend).
  */
-function renderChangeSummary(root, changes) {
+function renderChangeSummary(root, changes, actions = []) {
     const block = document.createElement('p');
     block.id = 'next-actions-changes';
     block.className = 'small mb-2 text-muted';
@@ -274,7 +357,7 @@ function renderChangeSummary(root, changes) {
         return;
     }
     if (changes.first_publication) {
-        block.textContent = 'First published run for this account — there is nothing to compare yet.';
+        block.textContent = 'First published run for this account.';
         root.appendChild(block);
         return;
     }
@@ -292,7 +375,11 @@ function renderChangeSummary(root, changes) {
         ? new Date(stampMs).toISOString().replace('T', ' ').slice(0, 16) + 'Z'
         : 'the previous run';
     if (!parts.length) {
-        block.textContent = `No material change since ${stamp}. ${changes.unchanged_count || 0} action(s) unchanged — nothing to do unless a due time below has passed.`;
+        const tickets = actions.filter(actionHasTicket).length;
+        block.textContent =
+            `No material change since ${stamp}. ${changes.unchanged_count || 0} action(s) unchanged, not resolved` +
+            (tickets ? `: ${tickets} ticket${tickets === 1 ? '' : 's'} still listed below` : '') +
+            '. Check due times before closing.';
         root.appendChild(block);
         return;
     }
@@ -352,7 +439,7 @@ function renderEvidenceNote(root) {
 export function renderNextActions(snapshot) {
     const root = document.getElementById('next-actions-content');
     if (!root) return;
-    const actions = Array.isArray(snapshot?.next_actions) ? snapshot.next_actions : [];
+    const actions = Array.isArray(snapshot?.next_actions) ? snapshot.next_actions.filter(Boolean) : [];
     if (!snapshot?.run) {
         root.replaceChildren();
         text(root, 'p', 'Waiting for a completed run.', 'text-muted small mb-0');
@@ -361,27 +448,33 @@ export function renderNextActions(snapshot) {
     root.replaceChildren();
     const changes = snapshot?.changes || null;
     const statuses = changeStatusMap(changes);
-    renderChangeSummary(root, changes);
-    renderEvidenceNote(root);
-    const active = actions.filter((item) => !['HOLD', 'WAIT'].includes(String(item?.verdict || '').toUpperCase()));
-    const noAction = actions.filter((item) => ['HOLD', 'WAIT'].includes(String(item?.verdict || '').toUpperCase()));
+    const unchanged = item => changes?.comparable === true && !changes.first_publication
+        && Boolean(item.action_id) && !statuses.has(item.action_id);
+    const cardFor = item => makeActionCard(item, snapshot, statuses.get(item.action_id), unchanged(item));
+    const active = actions.filter(isOutstanding);
+    const noAction = actions.filter(item => !isOutstanding(item));
+    renderDecisionSummary(root, snapshot, [...active, ...noAction], unchanged);
+    renderChangeSummary(root, changes, actions);
     if (active.length) {
         const grid = document.createElement('div');
         grid.className = 'd-grid gap-2 mb-3';
-        active.forEach((item) => grid.appendChild(makeActionCard(item, snapshot, statuses.get(item?.action_id))));
+        active.forEach((item) => grid.appendChild(cardFor(item)));
         root.appendChild(grid);
     }
+    renderEvidenceNote(root);
     renderCampaigns(root, snapshot?.campaigns, actions);
     if (noAction.length) {
         const disclosure = document.createElement('details');
         disclosure.className = 'border p-3';
-        const summary = text(disclosure, 'summary', `No action needed (${noAction.length})`, 'fw-semibold');
+        const summary = text(disclosure, 'summary', `HOLD / WAIT (${noAction.length})`, 'fw-semibold');
+        text(summary, 'span', ' · no ticket this run', 'text-muted fw-normal');
         summary.tabIndex = 0;
         const list = document.createElement('div');
         list.className = 'd-grid gap-2 mt-3';
-        noAction.forEach((item) => list.appendChild(makeActionCard(item, snapshot, statuses.get(item?.action_id))));
+        noAction.forEach((item) => list.appendChild(cardFor(item)));
         disclosure.appendChild(list);
         root.appendChild(disclosure);
     }
-    if (!actions.length) text(root, 'p', 'This run has no next actions.', 'text-muted small mb-0');
+    if (!actions.length) text(root, 'p', Array.isArray(snapshot.next_actions)
+        ? 'This run has no next actions.' : 'Next actions unavailable. Refresh to check holdings.', 'text-muted small mb-0');
 }

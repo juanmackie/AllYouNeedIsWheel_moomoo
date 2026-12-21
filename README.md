@@ -13,7 +13,9 @@ manual copy-to-ticket suggestions for your broker UI.
 
 1. Start OpenD and log in, then launch the app.
 2. Open the dashboard and check scan status (environment, read-only state,
-   market state, coverage, quote freshness). Review Next actions for holdings and one cash plan, then the ranked
+   market state, coverage, quote freshness). Next actions summarizes holding decisions and the optional
+   cash plan. Unchanged tickets can still require attention. Check deadlines
+   and review the live, staged or review-only status before copying. Then review the ranked
    cash-secured put and covered-call signals, account capital, weekly premium, and open short
    options with exit-playbook verdicts. Section links help you move through
    the page through grouped Review and Explore links. Growth, Outcomes,
