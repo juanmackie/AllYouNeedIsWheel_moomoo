@@ -9,7 +9,7 @@
 ## Ownership
 
 - `base.html` owns the masthead, theme-toggle hook (`data-theme`), wordmark link back to the dashboard, and global markup.
-- `dashboard.html` owns the dashboard page structure: numbered, bordered areas keep scan state first, followed by next actions (which carry the open-position facts), the visible shortlist, and account and income; growth, outcomes, and watchlist controls are separate native disclosures collapsed by default and fetched on first open; scan provenance remains visible at the page end. The compact section navigation groups primary review links separately from exploration links. Preserve all partial IDs and class names.
+- `dashboard.html` owns the dashboard page structure: numbered, bordered areas keep scan state first, followed by next actions (which carry the open-position facts), the visible shortlist, and account and income; growth, outcomes, and watchlist controls are separate native disclosures collapsed by default and fetched on first open; scan provenance remains visible at the page end. The compact section navigation groups primary review links separately from exploration links. Scan status and Next actions use compact numbered headings without the longer description wrappers. Preserve all partial IDs and class names.
 - `partials/common/` owns shared tables and footer-level common UI.
 - `partials/components/` owns reusable modal/component fragments.
 - `partials/dashboard/` owns dashboard-specific panels and tables.

@@ -110,13 +110,17 @@ code { font-family: var(--ft-font-mono); font-size: 0.9em; background: var(--ft-
 /* ── 3. LAYOUT PRIMITIVES ────────────────────────────────────── */
 .app-layout { min-height: 100vh; display: flex; flex-direction: column; }
 .app-main { flex: 1; }
-.container, .app-shell {
+.container, .app-shell, .ft-masthead__top, .ft-masthead__tagline {
   max-width: var(--ft-shell-max);
   margin: 0 auto;
-  padding: 0 48px 64px;
+  padding-inline: 48px;
+}
+.container, .app-shell {
+  padding-bottom: 64px;
 }
 @media (max-width: 900px) {
-  .container, .app-shell { padding: 0 24px 48px; }
+  .container, .app-shell, .ft-masthead__top, .ft-masthead__tagline { padding-inline: 24px; }
+  .container, .app-shell { padding-bottom: 48px; }
 }
 
 /* ── 4. TOP NAV (replaces sidebar) ───────────────────────────── */
@@ -128,7 +132,7 @@ code { font-family: var(--ft-font-mono); font-size: 0.9em; background: var(--ft-
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  padding: 10px 32px;
+  padding-block: 10px;
   gap: 24px;
 }
 .ft-masthead__meta {
@@ -160,18 +164,18 @@ code { font-family: var(--ft-font-mono); font-size: 0.9em; background: var(--ft-
 .ft-masthead__rule { height: 1px; background: var(--ft-rule-soft); }
 .ft-masthead__tagline {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 8px 48px;
+  padding-block: 8px;
 }
 @media (max-width: 900px) {
   .ft-masthead__top {
     grid-template-columns: 1fr auto;
     gap: 0 8px;
-    padding: 6px 12px;
+    padding-block: 6px;
   }
   .ft-masthead__wordmark { grid-area: 1 / 1; justify-self: start; font-size: 24px; }
   .ft-masthead__meta { font-size: 10px; letter-spacing: 0.06em; }
   .ft-masthead__meta--right { grid-area: 1 / 2 / 3; flex-direction: column-reverse; gap: 2px; }
-  .ft-masthead__tagline { padding: 6px 12px; flex-wrap: wrap; gap: 4px; }
+  .ft-masthead__tagline { padding-block: 6px; flex-wrap: wrap; gap: 4px; }
 }
 
 /* ── 5. TYPOGRAPHY ATOMS ─────────────────────────────────────── */
@@ -1543,7 +1547,7 @@ hr { border: 0; border-top: 1px solid var(--ft-rule-soft); margin: 16px 0; }
 .ft-theme-toggle { margin-left: 12px; }
 .ft-btn, .btn { touch-action: manipulation; }
 @media (max-width: 600px) {
-  .container, .app-shell { padding-right: 12px; padding-left: 12px; }
+  .container, .app-shell, .ft-masthead__top, .ft-masthead__tagline { padding-inline: 12px; }
   .dashboard-area { margin-top: 18px; padding: 14px 12px; }
   .dashboard-section-nav { gap: 2px 8px; padding: 6px; overflow-x: auto; }
   .dashboard-section-nav__group { flex-wrap: wrap; gap: 0 8px; }

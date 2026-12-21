@@ -1,8 +1,7 @@
 import { copyEligibility, copyTicket } from './ticket.js';
 
 const SIGNAL_ONLY = 'Signal only — place manually in Moomoo';
-// Verdicts that mean "no ticket this run"; they still carry held risk, so they are
-// never reported as an all-clear.
+// Only HOLD and WAIT are collapsed. Ticketless decisions such as LET_ASSIGN stay visible.
 const NO_ACTION_VERDICTS = new Set(['HOLD', 'WAIT']);
 const SUMMARY_NAME_LIMIT = 4;
 const BASIS_REASONS = {
@@ -73,11 +72,13 @@ function isOutstanding(action) {
 function renderDecisionSummary(root, snapshot, actions, unchanged) {
     const section = document.createElement('div');
     section.id = 'next-actions-summary';
+    const { coverage, quote_freshness: quotes, session } = snapshot.eligibility || {};
+    const closed = session?.state === 'closed';
     const groups = new Map();
     for (const action of actions) {
         const cash = action.wheel_state === 'CASH' || action.verdict === 'DEPLOY_CASH';
         const mode = actionHasTicket(action) ? actionEligibility(action).mode : null;
-        const kind = cash ? 'cash' : !isOutstanding(action) ? 'holding'
+        const kind = !isOutstanding(action) ? 'holding' : cash ? 'cash'
             : mode === 'review_only' ? 'blocked' : mode || 'review';
         if (!groups.has(kind)) groups.set(kind, []);
         groups.get(kind).push(action);
@@ -89,7 +90,7 @@ function renderDecisionSummary(root, snapshot, actions, unchanged) {
             const cash = items[0];
             const labels = {
                 live: 'Optional cash plan · live ticket',
-                staged: 'Optional cash plan · stage for US open',
+                staged: closed ? 'Optional cash plan · stage for US open' : 'Optional cash plan · staging only',
                 review_only: 'Optional cash plan · review only',
             };
             const label = actionHasTicket(cash) ? labels[actionEligibility(cash).mode] : 'No cash ticket in this run';
@@ -103,7 +104,7 @@ function renderDecisionSummary(root, snapshot, actions, unchanged) {
         const plural = n === 1 ? '' : 's';
         const labels = {
             live: `live ticket${plural}`,
-            staged: `staged ticket${plural} for the next US open`,
+            staged: `staged ticket${plural}${closed ? ' for the next US open' : ''}`,
             blocked: `blocked ticket${plural} (review only)`,
             holding: `HOLD/WAIT decision${plural} (no ticket)`,
             review: `decision${plural} to review`,
@@ -114,19 +115,23 @@ function renderDecisionSummary(root, snapshot, actions, unchanged) {
     if (groups.size) section.appendChild(list);
 
     // Only surface gaps here. The strip already shows coverage and quote age.
-    const { coverage, quote_freshness: quotes, session } = snapshot.eligibility || {};
     const gaps = [];
     if (!snapshot.eligibility) gaps.push('server eligibility is missing');
     else {
         if (coverage?.truth !== 'complete') gaps.push(coverage?.reasons?.[0] || 'Coverage incomplete or unknown');
-        if (!['open', 'closed'].includes(session?.state)) gaps.push('Session unconfirmed');
+        if (session?.state === 'holiday_shortened') {
+            gaps.push(session.reasons?.[0] || 'Scheduled hours lack fresh broker quotes');
+            gaps.push('Staging requires OpenD confirmation at copy time');
+        } else if (!closed && session?.state !== 'open') {
+            gaps.push('Session unconfirmed');
+        }
         if (quotes?.fresh !== true) gaps.push(quotes?.stale_symbols?.length
             ? 'stale quotes: ' + quotes.stale_symbols.join(', ') : 'quote freshness not confirmed');
     }
     if (snapshot.run.errors?.length) gaps.push('Check run errors');
     if (gaps.length) {
         const warning = text(section, 'p', gaps.join(' · '), 'small mb-0');
-        warning.dataset.evidenceLevel = !coverage || !session ? 'missing'
+        warning.dataset.evidenceLevel = !coverage || !session?.state || session.state === 'unknown' ? 'missing'
             : coverage.truth !== 'complete' ? 'partial' : quotes?.fresh !== true ? 'stale' : 'review';
     }
     root.appendChild(section);
@@ -257,7 +262,7 @@ function makeActionCard(action, snapshot, changeStatus = null, unchanged = false
     if (changeStatus === 'changed') text(head, 'span', 'CHANGED', 'badge bg-warning text-dark action-change-badge');
     if (!changeStatus && unchanged && isOutstanding(action)) {
         const badge = text(head, 'span', 'UNCHANGED', 'badge bg-light text-dark border action-unchanged-badge');
-        badge.title = 'No material change since the previous run; this action still applies.';
+        badge.title = 'Same published decision. Copy eligibility is checked separately.';
     }
     if (action?.urgency) text(head, 'span', String(action.urgency).replaceAll('_', ' '), 'badge bg-info text-dark');
     if (action?.wheel_state && action.wheel_state !== ticker) text(head, 'span', String(action.wheel_state).replaceAll('_', ' '), 'small text-muted');
@@ -449,7 +454,8 @@ export function renderNextActions(snapshot) {
     const changes = snapshot?.changes || null;
     const statuses = changeStatusMap(changes);
     const unchanged = item => changes?.comparable === true && !changes.first_publication
-        && Boolean(item.action_id) && !statuses.has(item.action_id);
+        && Boolean(item.action_id) && !statuses.has(item.action_id)
+        && actionHasTicket(item) && actionEligibility(item).canCopy;
     const cardFor = item => makeActionCard(item, snapshot, statuses.get(item.action_id), unchanged(item));
     const active = actions.filter(isOutstanding);
     const noAction = actions.filter(item => !isOutstanding(item));

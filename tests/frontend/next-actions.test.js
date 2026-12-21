@@ -188,7 +188,8 @@ describe('next actions desk', () => {
         renderNextActions(snapshot);
         const root = document.getElementById('next-actions-content');
         const summary = document.getElementById('next-actions-summary');
-        expect(summary.textContent).toContain('Optional cash plan · stage for US open');
+        expect(summary.textContent).toContain('Optional cash plan · staging only');
+        expect(summary.textContent).not.toContain('US open');
         expect(summary.textContent).toContain('1 blocked ticket (review only): SOFI');
         expect(summary.textContent).toContain('2 HOLD/WAIT decisions (no ticket): UBER, TSLA');
         expect(summary.textContent).not.toContain('all clear');
@@ -196,6 +197,38 @@ describe('next actions desk', () => {
         expect(summary.querySelectorAll('[data-summary-kind="live"], [data-summary-kind="staged"]')).toHaveLength(0);
         expect(root.querySelector('details summary').textContent).toContain('HOLD / WAIT (2)');
         expect(root.querySelector('details').textContent).toContain('No qualifying covered call');
+    });
+
+    it('explains staging during scheduled hours without assuming the market is closed', () => {
+        const snapshot = structuredClone(run);
+        snapshot.eligibility = {
+            coverage: { truth: 'complete' },
+            quote_freshness: { fresh: false },
+            session: { state: 'holiday_shortened', reasons: ['Scheduled hours lack fresh broker quotes'] },
+        };
+        snapshot.next_actions.push({ ...snapshot.next_actions[0], verdict: 'DEPLOY_CASH', wheel_state: 'CASH' });
+        renderNextActions(snapshot);
+        const summary = document.getElementById('next-actions-summary').textContent;
+        expect(summary).toContain('Scheduled hours lack fresh broker quotes');
+        expect(summary).toContain('OpenD confirmation');
+        expect(summary).toContain('1 staged ticket');
+        expect(summary).toContain('Optional cash plan · staging only');
+        expect(summary).not.toMatch(/US open|Session unconfirmed/);
+    });
+
+    it('counts idle cash and held positions together in both HOLD/WAIT totals', () => {
+        const cash = { underlying: 'CASH', wheel_state: 'CASH', verdict: 'WAIT' };
+        renderNextActions({ ...run, next_actions: [run.next_actions[2], cash] });
+        expect(document.getElementById('next-actions-summary').textContent).toContain('2 HOLD/WAIT decisions (no ticket): UBER, CASH');
+        expect(document.querySelector('details summary').textContent).toContain('HOLD / WAIT (2)');
+    });
+
+    it('does not endorse a blocked ticket when its published revision is unchanged', () => {
+        const blocked = { ...run.next_actions[0], action_id: 'AA', eligibility: { mode: 'review_only' } };
+        renderNextActions({ ...run, changes: { comparable: true, unchanged_count: 1 }, next_actions: [blocked] });
+        expect(document.querySelector('[data-summary-kind="blocked"]').textContent).toBe('1 blocked ticket (review only): AA');
+        expect(document.querySelector('.action-unchanged-badge')).toBeNull();
+        expect(document.querySelector('.next-action-copy-btn').disabled).toBe(true);
     });
 
     it('names missing, partial and stale evidence instead of an all-clear', () => {
