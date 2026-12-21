@@ -217,7 +217,8 @@ Startup and refresh responsiveness checks:
    `docs/broker-history-capability.md`; do not enable inferred expiry behavior
    from synthetic fixtures or missing deal rows.
 2. Refresh with logged-in OpenD. Scan status/warnings stay first; Next actions
-   show each held short, free share lot, odd lot, and combined cash plan.
+   summarize live/staged/blocked tickets, optional cash, and HOLD/WAIT decisions,
+   then show each held short, free share lot, odd lot, and combined cash plan.
 3. Check v10 liquidity floors, one strike per ticker, 35% ticker/leveraged caps,
    10% reserve, and named underwater-holding skips against broker cash.
 4. With the market closed, copy a staged close/roll and combined cash plan.

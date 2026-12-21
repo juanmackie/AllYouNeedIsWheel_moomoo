@@ -1,4 +1,4 @@
-<!-- As-built 2026-08-02 consolidation: run model, presets, Moomoo-only actionability, structural read-only. Updated 2026-08-02: Telemetry archetype edits (base.html markers + theme toggle). -->
+<!-- As-built 2026-08-02 consolidation: run model, presets, Moomoo-only actionability, structural read-only. Updated 2026-12-21: Signal Desk masthead + section header pattern. -->
 
 # Frontend Templates DOX
 
@@ -9,7 +9,7 @@
 ## Ownership
 
 - `base.html` owns the masthead, theme-toggle hook (`data-theme`), wordmark link back to the dashboard, and global markup.
-- `dashboard.html` owns the dashboard page structure: numbered, bordered areas keep scan state first, followed by next actions (which carry the open-position facts), the visible shortlist, and account and income; growth, outcomes, and watchlist controls are separate native disclosures collapsed by default and fetched on first open; scan provenance remains visible at the page end. The compact section navigation groups primary review links separately from exploration links. Scan status and Next actions use compact numbered headings without the longer description wrappers. Preserve all partial IDs and class names.
+- `dashboard.html` owns the dashboard page structure: numbered, bordered slabs keep scan state first, followed by next actions (which carry the open-position facts), the visible shortlist, and account and income; growth, outcomes, and watchlist controls are separate native disclosures collapsed by default and fetched on first open; scan provenance remains visible at the page end. The compact section navigation groups primary review links separately from exploration links. Preserve all partial IDs and class names.
 - `partials/common/` owns shared tables and footer-level common UI.
 - `partials/components/` owns reusable modal/component fragments.
 - `partials/dashboard/` owns dashboard-specific panels and tables.
@@ -17,8 +17,9 @@
 ## Theme & Archetype Contract (binding)
 
 - `base.html` sets `<html data-theme="auto">`. Manual override button (`onclick="cycleTheme()"`) is in the right masthead meta.
-- Masthead framing: plain-language meta (`DATE · LOCAL`, `MOOMOO OPEND · LIVE SESSION`), subtitle (`Signals only — review before copying to broker`), no decorative `UNIT / D-01 · REV 2.6` or `© 2026` text.
-- `AYNIWHEEL` wordmark remains the macro-typography anchor; the live-connection dot uses the single-use terminal green (`--ft-green`).
+- Masthead order: wordmark (left, macro-typography anchor) → meta cluster (date/session, cash account, theme) → tagline strip → 3px bottom rule. The wordmark is a link and carries a solid accent square; the live-connection marker (`--ft-green`) appears exactly once there.
+- Framing copy stays plain-language (`MOOMOO OPEND · LIVE SESSION`, `CASH ACCOUNT`, subtitle `Signals only — review before copying to broker`). No decorative unit/revision codes.
+- Section headers follow one pattern: small mono index (`.ft-section__num`, accent square), large display title (`.dashboard-area__title` / `h2`), optional description, optional action. `01` and `02` carry their names on the `h1`/`h2`; later slabs prefix the index label with the area name (`03 · SHORTLIST`).
 - No structural changes to `#global-error-boundary`, `#opend-status-banner`, `.content-container`, `.app-flash-shell`, or partial class names.
 
 ## Local Contracts

@@ -46,4 +46,4 @@
 - `static/js/AGENTS.md` - Browser JavaScript modules, API clients, state, rendering, and UI events.
 - `templates/AGENTS.md` - Jinja pages, partials, and server-rendered UI structure.
 
-- The dashboard presents next actions immediately after scan status. `next-actions.js` renders holding verdicts, a combined cash plan, and campaign/break-even records. `ticket.js` is the shared manual-ticket copy boundary; every required leg is revalidated before clipboard access.
+- The dashboard presents next actions immediately after scan status. `next-actions.js` renders a decision summary (live/staged/blocked tickets, optional cash, and HOLD/WAIT), holding verdicts, and campaign/break-even records. It never implies an all-clear. `ticket.js` is the shared manual-ticket copy boundary; every required leg is revalidated before clipboard access.

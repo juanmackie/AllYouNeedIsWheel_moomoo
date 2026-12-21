@@ -74,11 +74,11 @@ function initElements() {
  */
 function getRankBadge(rank) {
     const badges = {
-        1: { class: 'rank-gold', icon: '🥇', label: '#1 Pick' },
-        2: { class: 'rank-silver', icon: '🥈', label: '#2 Pick' },
-        3: { class: 'rank-bronze', icon: '🥉', label: '#3 Pick' }
+        1: { class: 'rank-gold', icon: '', label: '01' },
+        2: { class: 'rank-silver', icon: '', label: '02' },
+        3: { class: 'rank-bronze', icon: '', label: '03' }
     };
-    return badges[rank] || { class: 'rank-standard', icon: `#${rank}`, label: `#${rank} Pick` };
+    return badges[rank] || { class: 'rank-standard', icon: '', label: String(rank).padStart(2, '0') };
 }
 
 /**
@@ -394,7 +394,7 @@ function createRecommendationCard(rec) {
     // Rank badge (icon + text label)
     const rankInfo = getRankBadge(rec.rank);
     const rankBadge = clone.querySelector('.rank-badge');
-    rankBadge.textContent = rankInfo.icon + ' ' + rankInfo.label;
+    rankBadge.textContent = rankInfo.icon ? `${rankInfo.icon} ${rankInfo.label}` : rankInfo.label;
     rankBadge.classList.add(rankInfo.class);
     
     // Ticker

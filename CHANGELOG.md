@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — Signal Desk dashboard visual system
+
+Changed: the dashboard is restyled as **Signal Desk**, a neo-brutalist
+instrument panel. Bone paper and hard ink in light mode, near-black and
+phosphor ink in dark, one ultramarine accent for active state, rank, focus and
+key figures. Zero radius, 2px structural rules, hard offset shadows, solid
+fills only (no gradients or blurred shadows). Terminal green remains reserved
+for the single live OpenD dot. Section slabs (scan status, next actions,
+shortlist, strategy lab, account, disclosures, provenance) now share one
+header and border treatment; tables use inverted header rows; the run strip
+collapses to a two-column instrument grid on phones. The generic staggered
+scroll-reveal was removed so content never animates in as decoration. The
+favicon and the frontend CSS/template contracts were updated to match.
+
 ## Unreleased — Review-sweep correctness and safety fixes
 
 Fixed:
