@@ -111,7 +111,7 @@ The browser displays the backend fields and performs no ranking or premium math.
 
 ### Authoritative order of precedence (as-implemented)
 
-The single authoritative sort is `api/services/recommendation_ranking.py::rank_key`.
+The single authoritative sort is `core/scoring_factors.py::rank_key`, re-exported by `api/services/recommendation_ranking.py::rank_key`.
 After hard gates it orders purely by capital return:
 
 ```text
@@ -196,8 +196,8 @@ or affect shortlist ordering. Repair calls must pass their separate earnings gat
 CSP capacity is computed from true available cash after reserved short-put
 collateral (`cash_available_for_csp`). Each pick displays: cash required,
 income at the recommended size (recommended contracts × executable bid),
-cash remaining after the trade, and — when portfolio history exists — what
-percentage of the daily pace to the preset's growth target this trade covers.
+cash remaining after the trade, and the per-contract result at a 20% lower
+stock price net of the bid credit plus breakeven (hidden when unknown).
 
 ## IV rank and percentile (display-only)
 
@@ -404,8 +404,7 @@ eligibility. Cash-fitting CSPs form the first lane partition; unaffordable CSPs
 follow. Each partition uses the unchanged capital-return-first `rank_key`.
 Quality tiers, score, and midpoint never influence ordering. The event tier never changes
 `rank_key`; through the CSP tail-risk gate it can make a new put research-only, which sorts
-it after actionable picks. Portfolio
-recovery comparisons use the best qualifying CSP across the full ranked set.
+it after actionable picks.
 Net broker cash fields are already reduced for collateral and are not reduced
 again; gross cash still subtracts open short-put collateral.
 

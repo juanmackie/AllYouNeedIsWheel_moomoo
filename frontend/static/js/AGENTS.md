@@ -15,7 +15,7 @@
 
 ## Ownership
 
-- `dashboard/` owns all dashboard widgets: run strip (`run-strip.js`, `api-run.js`), active-watchlist foot (`active-watchlist.js`), top recommendations (`top-recommendations.js`), account panels (`account.js`, `weekly-income.js`), the fill-to-pick confirm prompt (`link-prompt.js`), shared panel loading banners (`panel-loading.js`), growth, outcome, and account P&L panels (`growth-panel.js`, `outcome-panel.js`, `pnl-panel.js`), and watchlist panel (`watchlist-panel.js`).
+- `dashboard/` owns all dashboard widgets: run strip (`run-strip.js`, `api-run.js`), active-watchlist foot (`active-watchlist.js`), top recommendations (`top-recommendations.js`), account panels (`account.js`, `weekly-income.js`), the fill-to-pick confirm prompt (`link-prompt.js`), shared panel loading banners (`panel-loading.js`), growth, outcome, and account P&L panels (`growth-panel.js`, `outcome-panel.js`, `pnl-panel.js`), strategy lab (`strategy-lab.js`), and watchlist panel (`watchlist-panel.js`).
 - `utils/` owns shared formatting (`formatters.js` exports `escapeHtml`), alerts, sparklines, and state helpers.
 
 ## Local Contracts
@@ -34,7 +34,7 @@
 - `dashboard/run-notifier.js` feeds both status and communication warnings from its single shared poll; warning rendering must not trigger another scan or an extra status request.
 - `dashboard/dashboard-init.js` starts recommendations, the operational strip, and the shared run-state poll before awaiting account, cash, or position diagnostics; a run published during startup refreshes the shortlist immediately while secondary panel reloads are coalesced until those initial reads finish.
 - Outcome panel reads `/api/options/analytics/outcomes` (local SQLite, no OpenD gate) and renders it through `escapeHtml`; manual broker ingestion uses the explicit `Pull broker fills` button (query-only `POST /api/options/analytics/outcomes/ingest`).
-- Outcome efficiency is net P&L / capital-dollar-days, displayed as basis points/day (API ratio × 10,000), never dollar income/day. Unknown values stay unavailable. Growth pace uses unadjusted NAV, not cash-flow-adjusted strategy performance; positive NAV is labelled NAV RISING rather than COMPOUNDING. Missing history/journal responses clear stale metrics and distinguish unavailable from empty history.
+- Outcome efficiency is net P&L / capital-dollar-days, displayed as basis points/day (API ratio × 10,000), never dollar income/day. Unknown values stay unavailable. Growth keeps its two measures apart: account-size progress uses unadjusted NAV, while the flow-adjusted investment multiple removes dated deposits/withdrawals and is shown as unknown with a named gap when coverage is short. Missing history/journal responses clear stale metrics and distinguish unavailable from empty history.
 - Supporting outcome fills expand through a named native button with `aria-expanded`; table rows retain table semantics. Rows without fills have no disclosure control.
 - Empty states for signal panels should surface the dominant blockers or scan diagnostics when the payload provides them.
 - CSP cash-fit warnings are display-only: every underlying is assessed, unaffordable picks are review-only, and quota warnings refer to the contract-discovery budget rather than quote freshness.

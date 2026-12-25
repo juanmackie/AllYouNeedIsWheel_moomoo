@@ -1,4 +1,4 @@
-# API Reference — All You Need Is Wheel (as built 2026-08-02)
+# API Reference — All You Need Is Wheel
 
 Single-user loopback app. Read-only queries are the default; the state-changing
 endpoints are signals-only (nothing places, modifies, or cancels an order) and

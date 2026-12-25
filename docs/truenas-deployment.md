@@ -65,13 +65,20 @@ If pasting `compose.yaml` directly into TrueNAS **Apps -> Discover Apps -> Custo
 | `WHEEL_TRUSTED_HOSTS` | Required for Tailscale | Comma-separated allowed `Host`/`Origin` names |
 | `WHEEL_AUTH_TOKEN` | Required for Tailscale | HTTP Basic password / Bearer token |
 | `MOOMOO_LOGIN` / `MOOMOO_PASSWORD` | Required (unless custom `FutuOpenD.xml`) | Moomoo OpenD credentials |
-| `OPEND_VERSION` / `OPEND_URL` | `10.1.6108` | Build args in `docker/opend/Dockerfile` |
+| `MOOMOO_PORTFOLIO_ENV` | `SIMULATE` | Account environment; `REAL` requires an explicit account id |
+| `MOOMOO_ACCOUNT_ID` | — | Explicit account id; required for `REAL` |
+| `MOOMOO_SIMULATE_ACCOUNT_ID` | — | Optional default account id for exec-daemon and monitor in `SIMULATE` |
+| `MOOMOO_SECURITY_FIRM` | `FUTUSECURITIES` | Broker region matching the Moomoo account (e.g. `FUTUAU`, `FUTUINC`, `FUTUSG`) |
+| `WATCHLIST` | — | Optional legacy static tickers merged as the config source |
+| `OPEND_VERSION` | `10.1.6108` | OpenD version downloaded by `docker/opend/Dockerfile` |
+| `OPEND_URL` | Futu CDN URL for `OPEND_VERSION` | Override the OpenD download URL |
 | `WHEEL_DB_PATH` | `/data/options.db` | Persistent dashboard SQLite DB |
 | `WHEEL_LOG_DIR` | `/data/logs` | Persistent logs directory (`moomoo/`, `api/`, `opend-runtime.log`) |
 | `EXECUTION_LEDGER_PATH` | `/data/execution_ledger.db` | Persistent execution SQLite ledger |
 | `EXECUTION_HEARTBEAT_PATH` | `/data/execution_ledger.db.heartbeat.json` | Atomic daemon heartbeat file read by `monitor` |
 | `EXECUTION_HEARTBEAT_SEC` | `3600` | Periodic webhook liveness interval (`0` disables) |
 | `EXECUTION_WEBHOOK_URL` | — | `https://` (or loopback `http://`) webhook target |
+| `MOOMOO_TRADE_PIN_FILE` | — | `chmod 600` secret file containing the REAL trade PIN (never a CLI arg or env value) |
 
 ## First-Time OpenD Login / 2FA Inside the Container
 
@@ -90,7 +97,7 @@ If pasting `compose.yaml` directly into TrueNAS **Apps -> Discover Apps -> Custo
 
 `verification/stack_smoke.py` starts the dashboard and the execution monitor on loopback with temporary state and a stand-in OpenD listener, then checks over real HTTP that:
 
-- `GET /health` answers without a token and reports real OpenD reachability, and returns `503` while OpenD is unreachable or the daemon heartbeat is stale;
+- the monitor `GET /health` answers without a token and reports real OpenD reachability, and returns `503` while OpenD is unreachable or the daemon heartbeat is stale;
 - an untrusted `Host` header is refused with `403`;
 - `WHEEL_AUTH_TOKEN` is required on every path except `GET /health` (loopback included), with HTTP Basic and Bearer both accepted;
 - the monitor page renders and the account id is redacted.

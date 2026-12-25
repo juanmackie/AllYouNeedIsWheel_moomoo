@@ -17,9 +17,9 @@ manual copy-to-ticket suggestions for your broker UI.
    optional cash, and HOLD/WAIT decisions. Unchanged tickets can still require attention; the summary
    never implies an all-clear. Check deadlines and review live, staged, or review-only ticket status before copying. Then review the ranked
    cash-secured put and covered-call signals, account capital, weekly premium, and open short
-   options with exit-playbook verdicts. Section links help you move through
-   the page through grouped Review and Explore links. Growth, Outcomes,
-   Watchlist, and Options each have their own expandable area.
+   options with exit-playbook verdicts. Section links move through the page in
+   grouped Review and Explore links. Growth, Outcomes, and Watchlist are
+   separate expandable areas.
    The active watchlist and scan provenance remain visible at the page foot.
    The Strategy lab section is separate: click **Run strategy scan** for the
    research condor/momentum/lotto lanes; it never runs during a wheel refresh
@@ -29,8 +29,9 @@ manual copy-to-ticket suggestions for your broker UI.
    interrupted attempt failed with retry guidance and retains saved results.
 3. Choose a risk preset (Conservative / Balanced / Aggressive; **Balanced by
    default**; effective values are read-only). Each preset carries a growth
-   objective (`target_account_multiple`; all presets target **5x**) that drives
-   pace math. The saved selection also applies after an app restart.
+   objective (`target_account_multiple`; all presets target **5x**) that sets
+   the account-size milestone in Growth. The saved selection also applies after
+   an app restart.
 4. Refresh before bed in the Australian evening. The closed-market scan fetches
    the freshest available last-session Moomoo chains and publishes a `planning`
    snapshot with the full CSP/covered-call shortlist, visible math, and stale-data
@@ -102,9 +103,10 @@ keeps its existing warning rather than delaying the run.
   a PLANNING label. Incomplete coverage and persisted fallback remain review-only.
   Last-session Moomoo quotes are explicitly not live; verify the live quote at
   market open before manual placement.
-- Open-position roll verdicts and targets are review-only. Their clipboard
-  controls remain disabled because roll tickets have no copy-time revalidation
-  against the current published run.
+- Open-position roll verdicts and targets are manual roll tickets. Copying
+  revalidates the exact current broker short quantity and direct executable
+  bid/ask, requires a later expiry, a call strike not lower, and non-negative
+  fresh net credit, and blocks on changed positions or stale open-session data.
 
 ## Interpreting returns and keeping history
 
@@ -113,8 +115,10 @@ or a verified edge. The Account P&L panel is the account-level truth: cash from
 every broker fill plus current broker marks, per underlying, including share
 gains and losses after assignment. Outcomes measure supported realized option
 legs after known fees; they exclude underlying P&L and unresolved lifecycles. Efficiency is shown
-in basis points/day, not dollars/day. Growth pace uses unadjusted NAV;
-deposits can look like growth, so it is not a strategy performance backtest.
+in basis points/day, not dollars/day. Growth keeps two measures apart:
+account-size progress uses unadjusted NAV (deposits can look like growth), while
+the flow-adjusted investment multiple removes dated deposits/withdrawals and is
+unknown with a named gap when cash-flow coverage is short.
 
 Financial evidence (fills, cash flows, portfolio snapshots, published runs and
 trade links) now survives startup without age-based deletion. Caches and scan
@@ -158,11 +162,14 @@ Key pieces:
 - `core/position_diff.py` + `core/portfolio_snapshot.py` — per-run portfolio
   snapshots and trade-event inference (entry/exit/roll/assignment) feeding the
   persisted journal and win-rate analytics.
-- `core/growth_mode.py::growth_pace` — path-to-target math from persisted
-  snapshots: progress, annualized pace, ETA, required premium/day. No fixed
-  deadline; verdicts derive from realized pace.
+- `core/growth_mode.py::growth_pace` — account-size milestone from persisted
+  snapshots (baseline, target, progress); its unadjusted annualized pace, ETA
+  and required premium/day are retired.
+- `core/growth_accounting.py::flow_adjusted_growth` — flow-adjusted investment
+  multiple from persisted NAV plus ingested broker cash flows; unknown with
+  named gaps when cash-flow coverage is short.
 - `db/portfolio_snapshots_repository.py` — one snapshot row per completed run;
-  served by `GET /api/portfolio/history` (equity curve + pace payload).
+  served by `GET /api/portfolio/history` (equity curve, pace, and investment payload).
 - `core/broker_protocol.py` — the query-only surface; forbidden SDK members
   are enforced by tests and an AST/repository scan.
 - `api/services/recommendations.py` — complete watchlist CSP/CC lanes,
@@ -170,11 +177,11 @@ Key pieces:
   risk info), and deterministic executable return on deployed capital ranking
   with executable-bid premium velocity as the tie-break.
 - `api/routes/` — `run`, `settings`, `watchlist`, `options`, `portfolio`,
-  `earnings`, `source_policy`.
+  `earnings`, `strategies`, `source_policy`.
 
 ## Prerequisites
 
-- **Windows local run (recommended for desktop)**: Windows 10/11, Python 3.11+ and [uv](https://docs.astral.sh/uv/), Node.js 20.19+ / 22.12+ (frontend tests only), Moomoo OpenD running and logged in locally.
+- **Windows local run (recommended for desktop)**: Windows 10/11, Python 3.10+ (CI and containers use 3.11) and [uv](https://docs.astral.sh/uv/), Node.js 20.19+ / 22.12+ (frontend tests only), Moomoo OpenD running and logged in locally.
 - **TrueNAS / Linux container deployment**: Docker Compose with Tailscale sidecar and containerized OpenD — see [docs/truenas-deployment.md](docs/truenas-deployment.md) and [compose.yaml](compose.yaml).
 
 ## Quick start (TrueNAS / Linux container)
@@ -210,7 +217,8 @@ fallback evidence stays planning and review-only.
 
 | Variable | Default | Description |
 |---|---|---|
-| `MOOMOO_OPEND_HOST` / `PORT` | `127.0.0.1` / `11111` | OpenD connection |
+| `MOOMOO_OPEND_HOST` / `MOOMOO_OPEND_PORT` | `127.0.0.1` / `11111` | OpenD connection |
+| `MOOMOO_SECURITY_FIRM` | `FUTUSECURITIES` | Broker region matching your Moomoo account (e.g. `FUTUAU`, `FUTUINC`, `FUTUSG`) |
 | `MOOMOO_PORTFOLIO_ENV` | `SIMULATE` | `REAL` or `SIMULATE` (read-only view of the paper account) |
 | `MOOMOO_ACCOUNT_ID` | — | Explicit account id; REQUIRED for REAL |
 | `PORT` | `8000` | App port (`127.0.0.1` loopback by default) |
@@ -218,6 +226,7 @@ fallback evidence stays planning and review-only.
 | `WHEEL_AUTH_TOKEN` | — | HTTP Basic/Bearer secret required for non-loopback or `WHEEL_TRUSTED_HOSTS` access |
 | `WHEEL_TRUSTED_HOSTS` | — | Comma-separated trusted `Host`/`Origin` names (e.g. `ayniwheel.your-tailnet.ts.net`) |
 | `WHEEL_DB_PATH` | `options.db` | Override SQLite database path (e.g. `/data/options.db` in containers) |
+| `WHEEL_LOG_DIR` | `logs` | Override the log directory (e.g. `/data/logs` in containers) |
 | `CONNECTION_CONFIG` | `connection.json` | Config file |
 | `WATCHLIST` | — | Legacy static tickers (merged as the `config` source) |
 | `moomoo_watchlist_group` (in config) | `My Watchlist` | Named Moomoo group (merged as the `moomoo` source); set via `POST /api/settings/watchlist-group` or `connection.json` |
@@ -232,12 +241,16 @@ fallback evidence stays planning and review-only.
 
 ```bash
 uv run ruff check . && uv run ruff format --check .
+uv run python scripts/architecture.py check
 uv run python scripts/ci_pytest.py tests/ -q    # os._exit avoids SDK thread-join hang
 npm test --silent
+bash verification/run.sh                        # repo verification control (see tests/README.md)
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same gates on Windows plus hygiene
-scans (no order-capable runtime code, no tracked generated artifacts) and a
+CI (`.github/workflows/ci.yml`) runs the lint/format, architecture, pytest,
+and frontend gates on Windows plus the stack HTTP smoke
+(`verification/stack_smoke.py`), browser E2E smoke, hygiene scans
+(no order-capable runtime code, no tracked generated artifacts), and a
 fresh-clone import smoke.
 
 ## Data, backup, and reset
@@ -250,8 +263,10 @@ fresh-clone import smoke.
 
 ## Out of scope (removed in consolidation)
 
-Directional long options, spreads, LLM advisory, social/catalyst scans,
-FRED/macro, TradingView dynamic screening, multi-worker web serving. Opt-in
+Directional long options and spreads as wheel decisions, LLM advisory,
+social/catalyst scans, FRED/macro, TradingView dynamic screening, and
+multi-worker web serving. The Strategy lab's condor, momentum, and lotto lanes are
+research-only exceptions (never in the wheel snapshot or copy surface). Opt-in
 automated execution (`execution/` + `run_execution.py` + `execution/monitor.py`)
 and the TrueNAS/Tailscale Compose stack (`compose.yaml`, `docs/truenas-deployment.md`)
 remain strictly isolated from the read-only web dashboard. The archived donor

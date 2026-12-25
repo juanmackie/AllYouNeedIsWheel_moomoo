@@ -58,5 +58,5 @@
 ## Verification
 
 - `npm test`: all frontend Vitest files must pass.
-- Manual smoke checklist (`tests/README.md`) must cover both dark and light modes, plus a 390px-wide layout.
+- Manual smoke checklist (`tests/README.md`) must cover both dark and light modes, plus 320px and 1440px layouts.
 - Confirm terminal green is visible exactly once, on the connection dot, and never elsewhere.

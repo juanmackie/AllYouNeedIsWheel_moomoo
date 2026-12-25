@@ -4,7 +4,7 @@ Derived via `interview-me` skill on 2026-06-17.
 
 ## Outcome
 
-Open the app 1-2x during your day, see the top 3 CSP and call plays ranked by premium-per-day from your watchlist, decide quickly, trade when the US session opens.
+Open the app 1-2x during your day, see the top 3 CSP and call plays ranked by executable return on deployed capital per day (see Ranking Axis) from your watchlist, decide quickly, trade when the US session opens.
 
 ## User
 
@@ -16,7 +16,7 @@ The current app is too slow (rate-limited free-tier OpenD API) and returns a fla
 
 ## Success
 
-You open the app, wait ≤ reasonable scan time for a watchlist-sized universe, see 3 ranked picks with premium velocity math visible, and walk away with a trade decision. The app becomes your pre-session checklist instead of your broker's option chain.
+You open the app, wait ≤ reasonable scan time for a watchlist-sized universe, see 3 ranked picks with executable return and premium velocity math visible, and walk away with a trade decision. The app becomes your pre-session checklist instead of your broker's option chain.
 
 ## Constraint
 
@@ -45,9 +45,9 @@ dollar of deployed capital per day = better rank. Per-contract executable-bid
 premium velocity breaks ties; remaining ties resolve on canonical ticker,
 expiration, strike, option type. Quality/event tiers are visible risk
 information and never influence ordering; midpoint and composite score never
-influence ordering. See `api/services/recommendation_ranking.py::rank_key` and
-SCORING.md “Authoritative order of precedence” (owner decision, S03 ranking
-half resolved).
+influence ordering. See `core/scoring_factors.py::rank_key` (re-exported by
+`api/services/recommendation_ranking.py`) and SCORING.md “Authoritative order
+of precedence” (owner decision, S03 ranking half resolved).
 
 ## Data Scope
 

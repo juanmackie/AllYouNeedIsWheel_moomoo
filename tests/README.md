@@ -9,9 +9,25 @@ only broker-dependent check.
 ```bash
 uv run ruff check .
 uv run ruff format --check .
+uv run python scripts/architecture.py check
 uv run python scripts/ci_pytest.py tests/ -q
 npm test --silent
 ```
+
+Stack HTTP smoke (no SDK, OpenD, or Docker needed):
+
+```bash
+uv run python verification/stack_smoke.py
+```
+
+Repository verification control (drives the real app through the e2e fixture
+server; see `verification/features/README.md`):
+
+```bash
+bash verification/run.sh
+```
+
+Override the verification port with `VERIFY_PORT=NNNN`.
 
 Browser-level smoke (requires the app running on 127.0.0.1:8000 and Playwright
 chromium: `npx playwright install chromium`):
@@ -136,7 +152,7 @@ uv run python -u scripts/ci_pytest.py tests/test_replay_wheel.py tests/test_repl
    Check the dashboard at 320px and 1440px: section links and controls remain
    usable, long tables scroll inside their panels, and the page has no
    horizontal overflow. Tab to the skip link and activate it to reach the
-   dashboard. Open and close Growth, Outcomes, Watchlist, and Options using the keyboard;
+   dashboard. Open and close Growth, Outcomes, and Watchlist using the keyboard;
    confirm the disclosure indication updates and run warnings remain visible.
 3. Confirm the effective watchlist is the complete supported canonical union,
    with option codes listed as unsupported. A feasible refresh assesses every

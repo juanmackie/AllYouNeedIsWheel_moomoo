@@ -8,7 +8,7 @@ review or handoff claim is valid while `verification/run.sh` is red.
 ## Features
 
 - [failed-refresh-retains-last-published-run.md](failed-refresh-retains-last-published-run.md) — **driven by the control**: a refresh whose broker portfolio read fails keeps the last published run, with the attempt recorded as failed and the error surfaced.
-- [honest-unknown-outcomes.md](honest-unknown-outcomes.md) — mapped, not yet driven: outcome summaries report unmeasured totals as unknown, never `$0.00`, and the Outcomes headline names realized option-leg net.
+- [honest-unknown-outcomes.md](honest-unknown-outcomes.md) — driven by the Playwright suite (`tests/e2e/return-labels.spec.js`), not by `verification/run.sh`: outcome summaries report unmeasured totals as unknown, never `$0.00`, and the Outcomes headline names realized option-leg net.
 
 ## Driving notes
 

@@ -26,7 +26,7 @@ AllYouNeedIsWheel is a wheel desk: it publishes ordered next actions for broker 
 - `tools/replay_wheel.py` — pure, simulated one-contract CSP → assignment → captured covered-call paths for the replay report. Uses account-scoped published Moomoo evidence, records unknown/open paths, and leaves the CSP verdict and runtime decisions unchanged. See `tests/README.md` for assumptions and verification.
 - `tools/verify_returns.py` — manual query-only reconciliation of the dashboard's return figures against raw broker deals, order fees, positions, NAV, and cash flows. It recomputes P&L independently; private output goes to `_tmp/verify/`.
 - `.github/` — GitHub Actions workflows.
-- `core/scheduler.py` and out-of-scope features (LLM, macro, catalyst, dynamic screening, long options) were removed in the 2026-08-02 consolidation; see `docs/migration-ledger.md`.
+- `core/scheduler.py` and out-of-scope features (LLM, macro, catalyst, dynamic screening) were removed in the 2026-08-02 consolidation; long options and spreads remain out of scope as wheel decisions, with research-only condor, momentum, and lotto lanes in `core/strategy_lab.py`. See `docs/migration-ledger.md`.
 - `Dockerfile`, `compose.yaml`, `docker/opend/`, `docker/tailscale/serve.json`, and `docs/truenas-deployment.md` — TrueNAS Linux container stack (`tailscale` Serve sidecar + shared-loopback `opend` + `web` + `exec-daemon` + `monitor`), while preserving Windows loopback single-process local runs.
 - `README.md`, `API.md`, `SCORING.md`, `CHANGELOG.md`, and `docs/intent/application-purpose.md` are durable human docs; update only when their public contracts or user-facing behavior change.
 
@@ -55,6 +55,7 @@ AllYouNeedIsWheel is a wheel desk: it publishes ordered next actions for broker 
 - Frontend unit tests: `npm test` (vitest run).
 - E2E smoke: `npm run test:e2e` (Playwright; needs the app on 127.0.0.1:8000 and `npx playwright install chromium`; asserts dashboard scaffolds, the read-only signal, and no execution-capable controls).
 - Stack HTTP smoke: `uv run python verification/stack_smoke.py` starts `run_api.py` and `python -m execution.monitor` on loopback with temporary state and a stand-in OpenD listener, then proves the health/trust/auth contract over real HTTP (no SDK, OpenD, or Docker needed). Run it before a TrueNAS trial and after deploying.
+- Repo verification control: `bash verification/run.sh` drives the real app through the e2e fixture server for the account-observation, change-view, polling-token, and fail-closed refresh contracts (see `verification/features/README.md`); it must be green before review, handoff, or completion. Override the port with `VERIFY_PORT=NNNN`.
 - Strategy lab: `uv run python scripts/ci_pytest.py tests/test_strategy_lab.py tests/test_routes_strategies.py -q`; `npm test -- tests/frontend/strategy-lab.test.js`; `PATH=... npx playwright test tests/e2e/strategy-lab.spec.js` (fixture server).
 - Run the narrowest relevant pytest/Vitest file first, then broaden when touching shared contracts.
 - Manual UI/OpenD smoke steps are documented in `tests/README.md`; exercise them for dashboard and OpenD-state changes. Unit tests require no live OpenD.
